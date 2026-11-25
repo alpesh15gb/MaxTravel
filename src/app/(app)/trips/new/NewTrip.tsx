@@ -7,6 +7,8 @@ import { Field } from "@/components/ui";
 
 type Customer = { id: string; name: string; code: string };
 export type NeedId = "ENQUIRY" | "FLIGHT" | "HOTEL" | "VISA" | "OTHER";
+type EnquiryService = "FLIGHT" | "HOTEL" | "VISA" | "INSURANCE" | "HOLIDAY" | "CRUISE";
+type OtherService = "BUS" | "TRAIN" | "INSURANCE" | "STAY";
 const NEEDS: Record<NeedId, { label: string; hint: string; icon: IconName; service: string; next: (id: string) => string }> = {
   ENQUIRY: { label: "Enquiry / quote", hint: "Not sure yet, send options first", icon: "compass", service: "FLIGHT", next: id => `/sales?action=new&case=${id}` },
   FLIGHT: { label: "Flight", hint: "Book or record a ticket", icon: "plane", service: "FLIGHT", next: id => `/ticketing/new?case=${id}&product=FLIGHT` },
@@ -21,8 +23,14 @@ export default function NewTrip({ needs, initial, canAddCustomer }: { needs: Nee
   const [query, setQuery] = useState(""), [results, setResults] = useState<Customer[]>([]), [searching, setSearching] = useState(true);
   const [adding, setAdding] = useState(false), [form, setForm] = useState({ name: "", phone: "", email: "", city: "" });
   const [duplicate, setDuplicate] = useState<Customer | null>(null), allowDuplicate = useRef(false);
-  const [need, setNeed] = useState<NeedId | null>(null), [title, setTitle] = useState(""), [enquiryFor, setEnquiryFor] = useState<"FLIGHT" | "HOTEL" | "INSURANCE">("FLIGHT");
+  const [selected, setSelected] = useState<NeedId[]>([]), [title, setTitle] = useState("");
+  const [enquiryFor, setEnquiryFor] = useState<EnquiryService>(needs.includes("FLIGHT") ? "FLIGHT" : "VISA");
+  const [otherService, setOtherService] = useState<OtherService>("BUS");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const toggleNeed = (id: NeedId) => {
+    tripKey.current = "";
+    setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
 
   useEffect(() => {
     if (customer || adding) return;
@@ -52,15 +60,22 @@ export default function NewTrip({ needs, initial, canAddCustomer }: { needs: Nee
   }
 
   async function start() {
-    if (!customer || !need || busy) return;
+    if (!customer || !selected.length || busy) return;
     if (!tripKey.current) tripKey.current = crypto.randomUUID();
     setBusy(true); setError("");
-    const n = NEEDS[need], name = title.trim().length >= 3 ? title.trim() : `${n.label} – ${customer.name}`;
+    const defaultLabel = selected.map(id => NEEDS[id].label).join(" + ");
+    const name = title.trim().length >= 3 ? title.trim() : `${defaultLabel} – ${customer.name}`;
+    const services = [...new Set(selected.map(id => id === "ENQUIRY" ? enquiryFor : id === "OTHER" ? otherService : NEEDS[id].service))];
     try {
-      const r = await fetch("/api/cases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestKey: tripKey.current, customerId: customer.id, service: need === "ENQUIRY" ? enquiryFor : n.service, title: name.slice(0, 200) }) });
+      const r = await fetch("/api/cases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestKey: tripKey.current, customerId: customer.id, service: services[0], services, title: name.slice(0, 200) }) });
       const d = await r.json();
       if (!r.ok) { if (r.status < 500) tripKey.current = ""; throw Error(d.error ?? "Could not start the trip."); }
-      router.push(n.next(d.caseId));
+      if (selected.length === 1) {
+        const only = selected[0];
+        router.push(only === "OTHER" ? `/ticketing/new?case=${d.caseId}&product=${otherService}` : NEEDS[only].next(d.caseId));
+      } else {
+        router.push(`/trips/${d.caseId}`);
+      }
     } catch (e) { setError(e instanceof Error ? e.message : "Could not start the trip. Check your connection and press Start trip again."); setBusy(false); }
   }
 
@@ -69,7 +84,7 @@ export default function NewTrip({ needs, initial, canAddCustomer }: { needs: Nee
       <h2 id="who" className="text-lg font-semibold">1. Who is it for?</h2>
       {customer ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-teal-50 p-3">
         <p><strong>{customer.name}</strong> <span className="text-sm text-slate-600">· {customer.code}</span></p>
-        <button type="button" className="btn-secondary" onClick={() => { setCustomer(null); setNeed(null); tripKey.current = ""; }}>Change</button>
+        <button type="button" className="btn-secondary" onClick={() => { setCustomer(null); setSelected([]); tripKey.current = ""; }}>Change</button>
       </div> : adding ? <form className="grid gap-3 sm:grid-cols-2" onSubmit={addCustomer}>
         <Field label="Full name"><input required maxLength={150} autoFocus value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
         <Field label="Mobile number"><input required type="tel" maxLength={40} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></Field>
@@ -93,15 +108,16 @@ export default function NewTrip({ needs, initial, canAddCustomer }: { needs: Nee
 
     <section className={`panel space-y-4 p-5 ${customer ? "" : "opacity-60"}`} aria-labelledby="what">
       <h2 id="what" className="text-lg font-semibold">2. What do they need?</h2>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="radiogroup" aria-labelledby="what">
-        {needs.map(id => { const n = NEEDS[id]; return <button key={id} type="button" role="radio" aria-checked={need === id} disabled={!customer} onClick={() => setNeed(id)} className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left ${need === id ? "border-teal-700 bg-teal-50 ring-2 ring-teal-700" : "border-slate-200 hover:border-teal-600"}`}><Icon name={n.icon} size={20} className="text-teal-700" /><strong className="text-sm">{n.label}</strong><span className="text-xs text-slate-500">{n.hint}</span></button>; })}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-labelledby="what">
+        {needs.map(id => { const n = NEEDS[id], checked = selected.includes(id); return <button key={id} type="button" role="checkbox" aria-checked={checked} disabled={!customer} onClick={() => toggleNeed(id)} className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left ${checked ? "border-teal-700 bg-teal-50 ring-2 ring-teal-700" : "border-slate-200 hover:border-teal-600"}`}><span className="flex w-full items-center justify-between gap-2"><Icon name={n.icon} size={20} className="text-teal-700" />{checked && <Icon name="check" size={16} className="text-teal-700" />}</span><strong className="text-sm">{n.label}</strong><span className="text-xs text-slate-500">{n.hint}</span></button>; })}
       </div>
-      {customer && need === "ENQUIRY" && <Field label="Enquiry for" hint="The quote will be for this service. You can add other services to the trip later."><select value={enquiryFor} onChange={e => setEnquiryFor(e.target.value === "HOTEL" ? "HOTEL" : e.target.value === "INSURANCE" ? "INSURANCE" : "FLIGHT")}><option value="FLIGHT">Flight</option><option value="HOTEL">Hotel</option><option value="INSURANCE">Insurance</option></select></Field>}
-      {customer && need && <Field label="Trip name (optional)" hint={`If left empty: ${NEEDS[need].label} – ${customer.name}`}><input maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Dubai family holiday, Dec" /></Field>}
-      <p className="text-sm text-slate-600">You can add more services (hotel, visa, insurance…) to the same trip afterwards.</p>
+      {customer && selected.includes("ENQUIRY") && <Field label="Enquiry for" hint="The quote will be for this service. You can add other services to the trip later."><select value={enquiryFor} onChange={e => { tripKey.current = ""; setEnquiryFor(e.target.value as EnquiryService); }}>{needs.includes("FLIGHT") && <option value="FLIGHT">Flight</option>}{needs.includes("HOTEL") && <option value="HOTEL">Hotel</option>}{needs.includes("VISA") && <option value="VISA">Visa</option>}{needs.includes("OTHER") && <><option value="INSURANCE">Other — Insurance</option><option value="HOLIDAY">Other — Holiday package</option><option value="CRUISE">Other — Cruise</option></>}</select></Field>}
+      {customer && selected.includes("OTHER") && <Field label="Other service" hint="Choose the type of other service for this trip."><select value={otherService} onChange={e => { tripKey.current = ""; setOtherService(e.target.value as OtherService); }}><option value="BUS">Bus</option><option value="TRAIN">Train</option><option value="INSURANCE">Insurance</option><option value="STAY">Other stay</option></select></Field>}
+      {customer && selected.length > 0 && <Field label="Trip name (optional)" hint={`If left empty: ${selected.map(id => NEEDS[id].label).join(" + ")} – ${customer.name}`}><input maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Dubai family holiday, Dec" /></Field>}
+      <p className="text-sm text-slate-600">Select one or more services (Flight, Hotel, Visa, Other) under one Max ID.</p>
     </section>
 
     {error && <div role="alert" className="form-error">{error}{duplicate && <> <Link className="underline" href={`/masters/${duplicate.id}`}>Open {duplicate.name}</Link></>}</div>}
-    <div className="flex flex-wrap gap-2"><button type="button" className="btn-primary" disabled={!customer || !need || busy} onClick={start}>{busy && customer && need ? "Starting…" : "Start trip"}</button><Link className="btn-secondary" href="/trips">Cancel</Link></div>
+    <div className="flex flex-wrap gap-2"><button type="button" className="btn-primary" disabled={!customer || !selected.length || busy} onClick={start}>{busy && customer && selected.length > 0 ? "Starting…" : "Start trip"}</button><Link className="btn-secondary" href="/trips">Cancel</Link></div>
   </div>;
 }

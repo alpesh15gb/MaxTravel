@@ -13,6 +13,7 @@ execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate",
 process.env.DATABASE_URL = url;
 const { prisma: db } = await import("../src/lib/db");
 const { readTrips, readTrip } = await import("../src/lib/trips-read");
+const { createServiceCase } = await import("../src/lib/service-cases");
 const person = (id: string, accessMode: string, permissions: string[]) => ({ id, name: id, email: `${id}@example.test`, role: "OWNER", roleName: "x", branchId: "branch-a", branchName: "a", employeeCode: id, accessMode, permissions }) as unknown as SessionUser;
 const owner = person("owner", "ALL", ["customer:view", "ticketing:view", "visa:view", "payment:view", "finance:internal", "task:view"]);
 const staff = person("staff", "ASSIGNED", ["customer:view", "ticketing:view", "visa:view", "task:view"]);
@@ -71,7 +72,12 @@ try {
   const detailA = await readTrip(owner, "MAX-a");
   assert.equal(detailA.id, "trip-a"); assert.equal(detailA.money?.invoicedMinor, 100000);
   assert.equal((await readTrip(staff, "trip-a")).money, null);
-  console.log("Trip read model passed: scoped list, stage counts, filters, detail, money gating.");
+  const multi = await db.$transaction(tx => createServiceCase(tx, { customerId: "cust-a", branchId: "branch-a", ownerId: "owner", service: "FLIGHT", services: ["FLIGHT", "HOTEL", "VISA", "BUS"], title: "Combined trip" }, "owner"));
+  const multiDetail = await readTrip(owner, multi.id);
+  assert.deepEqual(multiDetail.plannedServices, ["FLIGHT", "HOTEL", "VISA", "OTHER"]);
+  assert.equal(await db.serviceWork.count({ where: { caseId: multi.id } }), 4);
+  assert.equal(await db.task.count({ where: { serviceCaseId: multi.id } }), 4);
+  console.log("Trip read model passed: scoped list, stage counts, filters, detail, money gating, multi-service case registration.");
 } finally {
   await db.$disconnect();
   await rm(dir, { recursive: true, force: true });

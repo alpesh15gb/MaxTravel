@@ -15,7 +15,7 @@ export type TripRow = {
   id: string; caseNo: string; title: string;
   customer: { id: string; name: string; code: string };
   owner: string; stage: TripStage; start: string | null; end: string | null;
-  services: TripService[]; online: boolean; balanceMinor: number | null;
+  services: TripService[]; plannedServices?: TripService["kind"][]; online: boolean; balanceMinor: number | null;
   /** Expected gross profit (INR, or the first currency) for staff who can see money; marginMinor is null while any cost is unconfirmed. */
   profit: { marginMinor: number | null; unknown: number } | null;
   nextTodo: { title: string; dueAt: string | null; overdue: boolean } | null;
@@ -51,6 +51,7 @@ function include(user: SessionUser) {
     bookings: { where: can("ticketing:view") ? child : { id: "__none__" }, select: { id: true, bookingNo: true, status: true, product: true, sector: true, hotelName: true, serviceDescription: true, travelDate: true, hotelCheckIn: true, gdsSource: true }, orderBy: { createdAt: "asc" as const } },
     visaCases: { where: can("visa:view") ? child : { id: "__none__" }, select: { id: true, caseNo: true, destination: true, visaType: true, travelDate: true, travelEndDate: true, stage: { select: { key: true, name: true } } }, orderBy: { createdAt: "asc" as const } },
     leads: { where: can("customer:view") ? child : { id: "__none__" }, select: { id: true, title: true, stage: true, travelDate: true, destination: true, quotes: { select: { id: true, state: true, totalMinor: true, version: true }, orderBy: { version: "desc" as const } } }, orderBy: { createdAt: "asc" as const } },
+    serviceWork: { where: { service: { in: [...(can("visa:view") ? ["VISA"] : []), ...(can("ticketing:view") ? ["FLIGHT", "HOTEL", "STAY", "BUS", "TRAIN", "INSURANCE", "HOLIDAY", "CRUISE"] : [])] } }, select: { service: true }, orderBy: { createdAt: "asc" as const } },
     tasks: { where: can("task:view") ? { AND: [OPEN_TASK, taskScope(user)] } : { id: "__none__" }, select: { title: true, dueAt: true, sourceKey: true, serviceWork: { select: { service: true } } }, orderBy: [{ dueAt: { sort: "asc" as const, nulls: "last" as const } }, { createdAt: "asc" as const }], take: 1 },
   } satisfies Prisma.ServiceCaseInclude;
 }
@@ -89,6 +90,7 @@ function toRow(c: Loaded, facts: Facts, now: Date): Omit<TripRow, "balanceMinor"
     ...c.visaCases.map(v => ({ kind: "VISA" as const, label: `${v.caseNo} · ${v.destination} ${v.visaType}`.trim(), status: v.stage.name, href: `/visa/${v.id}`, dead: isDeadVisaStage(v.stage.key) })),
     ...c.leads.map(l => ({ kind: "ENQUIRY" as const, label: l.title, status: enumLabel(l.stage), href: `/sales?lead=${l.id}`, dead: l.stage === "LOST" })),
   ];
+  const plannedServices = [...new Set(c.serviceWork.map(w => (w.service === "FLIGHT" || w.service === "HOTEL" || w.service === "VISA" ? w.service : "OTHER") as TripService["kind"]))];
   const t = c.tasks[0], service = t?.serviceWork?.service;
   const serviceBookings = c.bookings.filter(b => b.product === service);
   const cancelledPlanning = Boolean(t?.sourceKey?.startsWith("plan:") && service && (
@@ -100,7 +102,7 @@ function toRow(c: Loaded, facts: Facts, now: Date): Omit<TripRow, "balanceMinor"
     id: c.id, caseNo: c.caseNo, title: c.title,
     customer: { id: c.customer.id, name: c.customer.name, code: c.customer.code },
     owner: c.owner.name, stage: tripStage(input),
-    start: start?.toISOString() ?? null, end: end?.toISOString() ?? null, services,
+    start: start?.toISOString() ?? null, end: end?.toISOString() ?? null, services, plannedServices,
     online: facts.bookings.some(b => isReservedBookingSource(b.gdsSource)),
     nextTodo: t ? { title: cancelledPlanning ? `Review work for cancelled ${service!.toLowerCase()} service` : t.title, dueAt: t.dueAt?.toISOString() ?? null, overdue: Boolean(t.dueAt && t.dueAt < now) } : null,
   };

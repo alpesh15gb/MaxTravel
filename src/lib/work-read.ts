@@ -368,7 +368,7 @@ export async function readWork(u: SessionUser, params: URLSearchParams) {
         ...((ROLE_PERMISSIONS[p.role.key as RoleKey] ?? []).includes(
           "ticketing:view",
         )
-          ? ["FLIGHT", "HOTEL"]
+          ? ["FLIGHT", "HOTEL", "STAY", "BUS", "TRAIN", "INSURANCE", "HOLIDAY", "CRUISE"]
           : []),
       ],
       canWork: (ROLE_PERMISSIONS[p.role.key as RoleKey] ?? []).includes(

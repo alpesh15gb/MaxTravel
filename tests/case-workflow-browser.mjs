@@ -126,7 +126,7 @@ try {
   await page.goto(base + "/trips/new", { waitUntil: "networkidle" });
   await page.getByLabel("Search customers").fill(tripCustomer.code);
   await page.getByRole("main").getByRole("button").filter({ hasText: tripCustomer.code }).first().click();
-  await page.getByRole("radio", { name: /^Visa/ }).click();
+  await page.getByRole("checkbox", { name: /^Visa/ }).click();
   await page.getByLabel("Trip name (optional)").fill("Family visa · workflow acceptance");
   await page.getByRole("button", { name: "Start trip", exact: true }).click();
   await page.waitForURL(/\/visa\/new\?case=/);

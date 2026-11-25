@@ -11,7 +11,7 @@ export const SERVICE_LABEL: Record<TripService["kind"], string> = { FLIGHT: "Fli
 export default function TripsList({ rows }: { rows: TripRow[] }) {
   return <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
     {rows.map(r => {
-      const kinds = [...new Set(r.services.filter(s => !s.dead).map(s => s.kind))];
+      const kinds = [...new Set([...r.services.filter(s => !s.dead).map(s => s.kind), ...(r.plannedServices ?? [])])];
       return <li key={r.id}>
         <Link href={`/trips/${r.id}`} className="grid gap-2 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4">
           <span className="min-w-0">

@@ -22,12 +22,13 @@ export const canAssignWork = (u: SessionUser) =>
   u.permissions.includes("work:assign");
 export const canReviewWork = (u: SessionUser) =>
   u.permissions.includes("work:review");
+const TICKETING_WORK_SERVICES = ["FLIGHT", "HOTEL", "STAY", "BUS", "TRAIN", "INSURANCE", "HOLIDAY", "CRUISE"] as const;
 export const canReadService = (u: SessionUser, service: string) =>
   u.permissions.includes(service === "VISA" ? "visa:view" : "ticketing:view");
 export function readableWorkType(u: SessionUser): Prisma.TaskWhereInput {
   const allowed = [
     ...(u.permissions.includes("visa:view") ? ["VISA"] : []),
-    ...(u.permissions.includes("ticketing:view") ? ["FLIGHT", "HOTEL"] : []),
+    ...(u.permissions.includes("ticketing:view") ? [...TICKETING_WORK_SERVICES] : []),
   ];
   return {
     AND: [
@@ -50,7 +51,7 @@ export function readableWorkType(u: SessionUser): Prisma.TaskWhereInput {
 export function taskScope(u: SessionUser): Prisma.TaskWhereInput {
   const allowed = [
     ...(u.permissions.includes("visa:view") ? ["VISA"] : []),
-    ...(u.permissions.includes("ticketing:view") ? ["FLIGHT", "HOTEL"] : []),
+    ...(u.permissions.includes("ticketing:view") ? [...TICKETING_WORK_SERVICES] : []),
   ];
   const service: Prisma.TaskWhereInput = {
     OR: [

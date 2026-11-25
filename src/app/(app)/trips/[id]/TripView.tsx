@@ -75,7 +75,7 @@ export default function TripView({ user, trip, work, record, imported, owners, h
 
     {add.length > 0 && <section className={`panel p-5 ${empty ? "border-2 border-teal-600" : ""}`} aria-labelledby="add-title">
       <h2 id="add-title" className="text-lg font-semibold">{empty ? `What does ${trip.customer.name} need?` : "Add to this trip"}</h2>
-      {empty && <p className="mt-1 text-sm text-slate-600">Pick a service. It will be saved under Max ID {trip.caseNo}.</p>}
+      {empty && <p className="mt-1 text-sm text-slate-600">Pick a service. It will be saved under Max ID {trip.caseNo}.{trip.plannedServices && trip.plannedServices.length > 0 && ` Selected: ${trip.plannedServices.map(k => SERVICE_LABEL[k]).join(", ")}.`}</p>}
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         {add.map(a => a.service ? <AddServiceButton key={a.label} tripId={id} service={a.service} label={a.label} icon={a.icon} /> : <Link key={a.label} href={a.href} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 hover:border-teal-600 hover:bg-teal-50"><Icon name={a.icon} size={16} className="shrink-0 text-teal-700" />{a.label}</Link>)}
       </div>

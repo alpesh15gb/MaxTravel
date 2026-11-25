@@ -66,7 +66,7 @@ try{
   await page.getByRole("main").getByRole("link",{name:"New trip",exact:true}).click();await page.waitForURL(base+"/trips/new");
   await page.getByLabel("Search customers").fill(c.code);
   await page.getByRole("main").getByRole("button").filter({hasText:c.code}).first().click();
-  await page.getByRole("radio",{name:/^Flight/}).click();
+  await page.getByRole("checkbox",{name:/^Flight/}).click();
   await page.getByLabel("Trip name (optional)").fill("Today section registration");
   const created=page.waitForResponse(r=>r.url()===base+"/api/cases"&&r.request().method()==="POST");
   await page.getByRole("button",{name:"Start trip",exact:true}).click();
@@ -89,8 +89,8 @@ try{
   await staffPage.getByLabel("Search customers").fill(mine.code);
   assert.equal(await staffPage.getByRole("main").getByRole("button").filter({hasText:c.code}).count(),0,"Assigned staff cannot pick other customers");
   await staffPage.getByRole("main").getByRole("button").filter({hasText:mine.code}).first().click();
-  assert.deepEqual((await staffPage.getByRole("radio").allTextContents()).map(t=>t.replace(/(Book|Bus|Start|Not).*/,"").trim()),["Flight","Hotel","Other"]);
-  await staffPage.getByRole("radio",{name:/^Flight/}).click();await staffPage.getByLabel("Trip name (optional)").fill("Assigned staff ticket request");
+  assert.deepEqual((await staffPage.getByRole("checkbox").allTextContents()).map(t=>t.replace(/(Book|Bus|Start|Not).*/,"").trim()),["Flight","Hotel","Other"]);
+  await staffPage.getByRole("checkbox",{name:/^Flight/}).click();await staffPage.getByLabel("Trip name (optional)").fill("Assigned staff ticket request");
   const staffCreated=staffPage.waitForResponse(r=>r.url()===base+"/api/cases"&&r.request().method()==="POST");await staffPage.getByRole("button",{name:"Start trip",exact:true}).click();assert((await staffCreated).ok());
   const staffPulse=await(await staffContext.request.get(base+"/api/pulse?section=today")).json();assert.equal(staffPulse.stats.find(s=>s.label==="Active Max IDs").value,"1");
   await staffPage.goto(base+"/workspace/administration");await staffPage.waitForURL("**/today?denied=**");
