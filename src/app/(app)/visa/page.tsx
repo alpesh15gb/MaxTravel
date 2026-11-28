@@ -2,7 +2,7 @@ import { inrAmount } from "@/lib/money";
 import { dateLabel } from "@/lib/dates";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { requirePage, scopeWhere } from "@/lib/guard";
+import { requirePage, browseWhere, canTouchRecord } from "@/lib/guard";
 import { PageHeader, EmptyState } from "@/components/ui";
 import Icon from "@/components/Icon";
 import VisaPipeline, { type PipelineCase, type PipelineStage } from "./VisaPipeline";
@@ -19,7 +19,7 @@ export default async function VisaPage({ searchParams: pending }: { searchParams
   const user = await requirePage("visa:view");
   const [rows, stages] = await Promise.all([
     prisma.visaCase.findMany({
-      where: scopeWhere(user, null, "ownerId"),
+      where: browseWhere(user, null, "ownerId"),
       include: {
         serviceCase:{select:{caseNo:true}},
         customer: { select: { name: true, phone: true, email: true } },
@@ -36,10 +36,13 @@ export default async function VisaPage({ searchParams: pending }: { searchParams
   const canFinance = user.permissions.includes("payment:view");
   const now = Date.now();
   const cases: PipelineCase[] = rows.map(v => {
+    const inScope = canTouchRecord(user, v);
+    const showMoney = inScope && canFinance;
     const docs = v.documents.filter(d => d.status !== "ARCHIVED");
     const balance = v.sellingPrice - v.amountReceived;
     return {
       id: v.id,
+      inScope,
       caseNo: v.caseNo,
       serviceCaseNo:v.serviceCase?.caseNo??null,
       customerId: v.customerId,
@@ -62,8 +65,8 @@ export default async function VisaPage({ searchParams: pending }: { searchParams
       docsTotal: docs.length,
       docsReady: docs.filter(d => d.storagePath && ON_FILE_STATUSES.includes(d.status) && d.verificationStatus === "VERIFIED").length,
       // Balances are never sent to roles without payment visibility.
-      balance: canFinance ? balance : null,
-      balanceLabel: canFinance ? `${inrAmount(balance)}` : null,
+      balance: showMoney ? balance : null,
+      balanceLabel: showMoney ? `${inrAmount(balance)}` : null,
     };
   });
   const pipelineStages: PipelineStage[] = stages.map(s => ({ id: s.id, key: s.key, name: s.name, seq: s.seq }));

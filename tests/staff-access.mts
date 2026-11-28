@@ -82,8 +82,10 @@ try {
   check("Anonymous trip API denied", (await request(null, "/api/trips")).response.status === 401);
   for (const id of ["ticket", "visa", "travel", "sales"]) {
     const list = await as(id, "/api/trips");
-    check(`${id}: only assigned trip listed`, list.response.status === 200 && list.json.rows.length === 1 && list.json.rows[0].id === `trip-${id}`);
-    check(`${id}: another branch trip denied`, (await as(id, "/api/trips/trip-outside")).response.status === 404);
+    check(`${id}: all five trips listed`, list.response.status === 200 && list.json.rows.length === 5);
+    const shared = await as(id, "/api/trips/trip-outside");
+    check(`${id}: cross-branch trip visible without money`, shared.response.status === 200 && shared.json.money === null && shared.json.profit === null);
+    check(`${id}: cross-branch customer visible`, (await as(id, "/api/masters/customer-outside")).response.status === 200);
     check(`${id}: settings mutation denied`, (await as(id, "/api/settings", {})).response.status === 403);
     check(`${id}: export denied`, (await as(id, "/api/export?entity=customers")).response.status === 403);
     check(`${id}: employee creation denied`, (await as(id, "/api/employees", {})).response.status === 403);
@@ -98,28 +100,29 @@ try {
     check(`${id}: supplier payment mutation denied`, (await as(id, "/api/suppliers/dues", {})).response.status === 403);
   }
   const sales = await as("sales", "/api/trips/trip-sales");
-  check("Sales: customer balance preserved without profit", sales.json.profit === null && sales.json.money?.dueMinor === 1900000);
+  check("Sales: customer balance and profit hidden", sales.json.profit === null && sales.json.money === null);
   check("Sales: internal sales report denied", (await as("sales", "/api/reports/accounts?report=sales")).response.status === 403);
-  check("Sales: customer ageing report retained", (await as("sales", "/api/reports/accounts?report=ageing")).response.status === 200);
+  check("Sales: customer ageing report denied", (await as("sales", "/api/reports/accounts?report=ageing")).response.status === 403);
   check("Sales: agency overview denied", (await as("sales", "/api/reports")).response.status === 403);
   const salesCustody = await as("sales", "/api/bookings/booking-sales/custody");
-  check("Sales: booking custody excludes supplier cost and profit", salesCustody.json.account?.supplierCostMinor === null && salesCustody.json.account.marginMinor === null && !salesCustody.json.internalFinance);
+  check("Sales: booking custody excludes supplier cost and profit", salesCustody.json.account === null && salesCustody.json.releaseDueMinor === null && !salesCustody.json.internalFinance);
   const salesBooking = await as("sales", "/ticketing/booking-sales");
   check("Sales: booking page excludes profit and private fare breakdown", salesBooking.response.status === 200 && !salesBooking.text.includes("Expected gross profit:") && !salesBooking.text.includes("11000"));
   check("Sales: report XLSX export denied", (await as("sales", "/api/reports/accounts?report=sales&format=xlsx")).response.status === 403);
   const salesQuote = await as("sales", "/api/sales?leadId=lead-sales");
-  check("Sales: quotation customer prices retained without total or line-item supplier cost", salesQuote.response.status === 200 && salesQuote.text.includes('"totalMinor":4512345') && salesQuote.text.includes('"costMinor":null') && !salesQuote.text.includes("3456789"));
+  check("Sales: quotation prices and costs hidden", salesQuote.response.status === 200 && salesQuote.text.includes('"totalMinor":null') && salesQuote.text.includes('"costMinor":null') && !salesQuote.text.includes("3456789"));
   const manager = await as("manager", "/api/trips");
-  check("Branch manager: branch trips only", manager.json.rows.length === 4 && !manager.text.includes("MAX-outside"));
+  check("Branch manager: cross-branch trips visible", manager.json.rows.length === 5 && manager.text.includes("MAX-outside"));
+  check("Branch manager: cross-branch finance hidden", (await as("manager", "/api/trips/trip-outside")).json.money === null);
   const visaManager = await as("visa-manager", "/api/trips/trip-sales");
-  check("Visa manager: no flight money or internal profit", visaManager.response.status === 200 && visaManager.json.money?.dueMinor === 0 && visaManager.json.profit === null);
+  check("Visa manager: no flight money or internal profit", visaManager.response.status === 200 && visaManager.json.money === null && visaManager.json.profit === null);
   check("HR: customer/trip API denied", (await as("hr", "/api/trips")).response.status === 403);
   const readOnlyList = await as("reader", "/api/trips");
-  check("Read-only: no unassigned trips visible", readOnlyList.response.status === 200 && readOnlyList.json.rows.length === 0);
+  check("Read-only: agency trips visible", readOnlyList.response.status === 200 && readOnlyList.json.rows.length === 5);
   const accounts = await as("accounts", "/api/trips");
   check("Accounts: agency financial access retained", accounts.response.status === 200 && accounts.json.rows.length === 5 && accounts.text.includes("MAX-outside"));
   const reader = await as("reader", "/api/trips/trip-outside");
-  check("Read-only: other branch trip denied", reader.response.status === 404);
+  check("Read-only: cross-branch trip visible without money", reader.response.status === 200 && reader.json.money === null);
   check("Read-only: global audit denied", (await as("reader", "/api/audit")).response.status === 403);
   check("Read-only: finance reports denied", (await as("reader", "/api/reports/accounts?report=ageing")).response.status === 403);
   for (const id of ["manager"]) {
@@ -131,7 +134,7 @@ try {
   check("Travel: assigned sensitive passport URL allowed", (await as("travel", "/api/documents/passport-travel/file", {})).response.status === 200);
   check("Travel: unassigned sensitive passport URL denied", (await as("travel", "/api/documents/passport-outside/file", {})).response.status === 403);
   const custody = await as("ticket", "/api/bookings/booking-ticket/custody");
-  check("Ticketing: operational release balance retained without internal finance", custody.response.status === 200 && custody.json.account === null && custody.json.releaseDueMinor === 1900000);
+  check("Ticketing: operational release data hides balances", custody.response.status === 200 && custody.json.account === null && custody.json.releaseDueMinor === null);
   const created = await as("hr", "/api/employees", { name: "Synthetic new reader", email: "new-reader@example.test", password: "Synthetic-Reader-Password-2026!", roleId: roles.get("READ_ONLY"), branchId: "a" });
   check("HR: account creation denied without partial writes", created.response.status === 403 && await databaseClient.user.count({where:{email:"new-reader@example.test"}}) === 0);
   for (const change of [{roleId:roles.get("READ_ONLY")},{branchId:"b"},{email:"replacement@example.test"},{active:false},{password:"Synthetic-Reset-Password-2026!"}]) {
@@ -160,20 +163,40 @@ try {
   check("Booking status changes cannot leak stored supplier cost or markup", statusUpdate.response.status === 200 && !statusUpdate.text.includes("supplierCost") && !statusUpdate.text.includes("markup") && !statusUpdate.text.includes("8000"));
   await databaseClient.serviceCase.create({data:{id:"trip-usd",caseNo:"MAX-USD",title:"Synthetic USD trip",customerId:"customer-sales",branchId:"a",ownerId:"sales",service:"FLIGHT"}});
   await databaseClient.booking.create({data:{id:"booking-usd",bookingNo:"BK-USD",customerId:"customer-sales",serviceCaseId:"trip-usd",branchId:"a",ownerId:"sales",sellingPrice:1000,currency:"USD"}});
-  const foreignBalance = await as("sales", "/api/trips/trip-usd");
-  check("Customer balances retain the source currency without exposing costs", foreignBalance.json.money?.currency === "USD" && foreignBalance.json.money.dueMinor === 100000 && foreignBalance.json.profit === null);
+  const foreignBalance = await as("accounts", "/api/trips/trip-usd");
+  check("Customer balances retain the source currency without exposing costs", foreignBalance.json.money?.currency === "USD" && foreignBalance.json.money.dueMinor === 100000 && foreignBalance.json.profit?.marginMinor === null);
   const master = await as("owner", "/api/masters/customer-ticket");
   const assignedCustomer = await request(cookies.get("owner")!, "/api/masters/customer-ticket", {action:"ASSIGN",requestKey:randomUUID(),baseRevision:master.json.revision,data:{assignedToId:"reader"}}, {"x-master-context":master.json.actorContext});
   check("Owner can grant read-only customer access through the existing assignment API", assignedCustomer.response.status === 200);
   const assignedReadOnly = await as("reader", "/api/trips");
-  check("Read-only: explicitly assigned trip can be read without money", assignedReadOnly.response.status === 200 && assignedReadOnly.json.rows.length === 1 && assignedReadOnly.json.rows[0].id === "trip-ticket" && !assignedReadOnly.text.includes('"marginMinor":800000'));
+  check("Read-only: explicitly assigned trip can be read without money", assignedReadOnly.response.status === 200 && assignedReadOnly.json.rows.some(row => row.id === "trip-ticket") && !assignedReadOnly.text.includes('"marginMinor":800000'));
   const readOnlyTrip = await as("reader", "/api/trips/trip-ticket");
   check("Read-only: trip quotation amounts remain hidden", readOnlyTrip.response.status === 200 && !readOnlyTrip.text.includes("4512345") && !readOnlyTrip.text.includes("3456789"));
-  check("Read-only: other customers remain unavailable", (await as("reader", "/api/trips/trip-outside")).response.status === 404);
+  check("Read-only: cross-branch profile remains visible", (await as("reader", "/api/masters/customer-outside")).response.status === 200);
   const readOnlyBooking = await as("reader", "/api/bookings/booking-ticket/custody");
   check("Read-only: assigned booking access does not disclose financial balance", readOnlyBooking.response.status === 200 && readOnlyBooking.json.account === null && readOnlyBooking.json.releaseDueMinor === null);
   await databaseClient.customer.update({where:{id:"customer-ticket"},data:{assignedToId:"ticket"}});
-  check("Revoking customer assignment removes access on the existing read-only session", (await as("reader", "/api/trips/trip-ticket")).response.status === 404);
+  check("Revoking assignment preserves shared trip access", (await as("reader", "/api/trips/trip-ticket")).response.status === 200);
+  check("Revoking assignment removes custody access", (await as("reader", "/api/bookings/booking-ticket/custody")).response.status === 404);
+  const sharedCase = await databaseClient.serviceCase.findUniqueOrThrow({ where: { id: "trip-outside" } });
+  const caseEdit = { requestKey: randomUUID(), version: sharedCase.updatedAt.toISOString(), status: "ON_HOLD", note: "Follow-up agreed with customer", ownerId: sharedCase.ownerId, nextFollowUpAt: null };
+  check("Read-only: shared case and customer edits denied", (await as("reader", "/api/cases/trip-outside", caseEdit)).response.status === 403 && (await as("reader", "/api/customers/customer-outside", { city: "Other city" })).response.status === 403);
+  check("Travel staff: cross-branch case reassignment denied", (await as("travel", "/api/cases/trip-outside", { ...caseEdit, ownerId: "travel" })).response.status === 403);
+  check("Travel staff: cross-branch case update saved", (await as("travel", "/api/cases/trip-outside", caseEdit)).response.status === 200 && (await databaseClient.serviceCase.findUniqueOrThrow({ where: { id: sharedCase.id } })).status === "ON_HOLD");
+  const sharedMaster = await as("ticket", "/api/masters/customer-outside");
+  const core = { name: "Updated cross-branch customer", type: "INDIVIDUAL", status: "ACTIVE", phone: "+919000000001", email: "", city: "Synthetic", address: "", companyName: "", gstNumber: "" };
+  const updatedMaster = await request(cookies.get("ticket")!, "/api/masters/customer-outside", { action: "CUSTOMER", requestKey: randomUUID(), baseRevision: sharedMaster.json.revision, data: { core, details: {} } }, { "x-master-context": sharedMaster.json.actorContext });
+  check("Ticketing staff: cross-branch master edit saved", updatedMaster.response.status === 200 && (await databaseClient.customer.findUniqueOrThrow({ where: { id: "customer-outside" } })).name === core.name);
+  const stage = await databaseClient.visaStage.findFirstOrThrow({ where: { active: true }, orderBy: { seq: "asc" } });
+  await databaseClient.visaCase.create({ data: { id: "visa-outside", caseNo: "VC-outside", customerId: "customer-outside", serviceCaseId: "trip-outside", branchId: "b", ownerId: "outside", stageId: stage.id, visaType: "Tourist", destination: "Synthetic destination", sellingPrice: 985432.1 } });
+  const visaDetail = await as("visa", "/visa/visa-outside");
+  check("Visa staff: cross-branch application visible without fees", visaDetail.response.status === 200 && visaDetail.text.includes("VC-outside") && !visaDetail.text.includes("985432"));
+  check("Visa staff: cross-branch date/details edit allowed", (await as("visa", "/api/visa/cases/visa-outside/edit", { intendedStay: "Seven days" })).response.status === 200 && (await databaseClient.visaCase.findUniqueOrThrow({ where: { id: "visa-outside" } })).intendedStay === "Seven days");
+  check("Branch manager: cross-branch fee edits denied", (await as("manager", "/api/visa/cases/visa-outside/edit", { sellingPrice: 1 })).response.status === 403);
+  for (const route of ["/api/customers/customer-outside", "/api/masters/customer-outside", "/api/cases/trip-outside"]) {
+    const response = await fetch(origin + route, { method: "DELETE", headers: { Cookie: cookies.get("ticket")!, Origin: origin } });
+    check(`Staff delete is unavailable at ${route}`, response.status === 405 || response.status === 403);
+  }
   const newEntry = await as("ticket", "/ticketing/new?case=trip-ticket");
   check("Staff entry form shows customer price instead of supplier cost controls", newEntry.response.status === 200 && newEntry.text.includes("Customer selling price (INR)") && !newEntry.text.includes("Known supplier cost (INR)") && !newEntry.text.includes("Markup (INR)"));
   const hrPage = await as("hr", "/employees");
@@ -189,6 +212,16 @@ try {
           await context.addCookies([{name:"tos_session",value:cookies.get(id)!.slice("tos_session=".length),url:origin}]);
           const page = await context.newPage();
           if (id === "ticket") {
+            const sharedTripPage = await page.goto(origin + "/trips/trip-outside");
+            assert.equal(sharedTripPage?.status(), 200, logs);
+            const editTrip = page.getByRole("button", { name: "Save trip update", exact: true });
+            await editTrip.waitFor({ state: "visible", timeout: 5000 }).catch(async error => { throw new Error(await page.locator("body").innerText() + "\n" + logs, { cause: error }); });
+            check("Browser: staff can edit a shared trip without finance or deletion controls", await editTrip.isVisible() && await page.locator("#money").count() === 0 && await page.getByRole("button", { name: /^Delete/ }).count() === 0);
+            const sharedCustomerPage = await page.goto(origin + "/masters/customer-outside");
+            assert.equal(sharedCustomerPage?.status(), 200, logs);
+            const editCustomer = page.getByRole("button", { name: "Edit customer", exact: true });
+            await editCustomer.waitFor({ state: "visible", timeout: 5000 });
+            check("Browser: staff can edit a shared customer without finance or deletion controls", await editCustomer.isVisible() && await page.getByRole("navigation", { name: "Master sections" }).getByRole("button", { name: "Money", exact: true }).count() === 0 && await page.getByRole("button", { name: /^Delete/ }).count() === 0);
             await page.goto(origin + "/ticketing/new?case=trip-ticket");
             check("Browser: staff customer-price field exists without private pricing controls", await page.getByLabel("Customer selling price (INR)").count() === 1 && await page.getByLabel("Markup (INR)").count() === 0 && await page.getByLabel("Known supplier cost (INR)").count() === 0);
           } else if (id === "hr") {
@@ -203,7 +236,7 @@ try {
             check("Browser: HR payroll save remains functional", (await databaseClient.user.findUniqueOrThrow({where:{id:"ticket"}})).salary === 26000);
           } else {
             await page.goto(origin + "/trips/trip-sales");
-            check("Browser: Sales sees customer balance, not profit", await page.getByText("Customer balance",{exact:true}).isVisible() && await page.locator('[aria-label="Profit or loss"]').count() === 0);
+            check("Browser: Sales sees neither customer balance nor profit", await page.getByText("Customer balance",{exact:true}).count() === 0 && await page.locator('[aria-label="Profit or loss"]').count() === 0);
             await page.goto(origin + "/reports");
             check("Browser: customer report library omits sales/margin and overview", await page.locator('option[value="sales"]').count() === 0 && await page.locator('option[value="overview"]').count() === 0);
           }
@@ -213,7 +246,8 @@ try {
     } finally { await browser.close(); }
   }
   await databaseClient.user.update({where:{id:"owner"},data:{roleId:roles.get("READ_ONLY")}});
-  check("Role reduction takes effect on an existing signed session", (await as("owner", "/api/trips/trip-outside")).response.status === 404);
+  const reduced = await as("owner", "/api/trips/trip-outside");
+  check("Role reduction takes effect on an existing signed session", reduced.response.status === 200 && reduced.json.money === null && (await as("owner", "/api/cases/trip-outside", caseEdit)).response.status === 403);
   console.log(`Staff authorization passed: ${checks} HTTP/browser checks with isolated accounts/database; no external services.`);
 } finally {
   if (server) await stopFixtureChild(server);

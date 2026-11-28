@@ -1,6 +1,6 @@
 import {salesRecoveryContext} from "@/lib/sales-recovery-context";
 import { prisma } from "@/lib/db";
-import { requirePage } from "@/lib/guard";
+import { browseWhere, requirePage } from "@/lib/guard";
 import { can } from "@/lib/rbac";
 import { mapCustomer } from "@/lib/serialize";
 import { dateLabel } from "@/lib/dates";
@@ -10,9 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function CustomersPage() {
   const user = await requirePage("customer:view");
-  const where: Record<string, unknown> = {mergedIntoId:null};
-  if (user.accessMode === "BRANCH") where.branchId = user.branchId;
-  if (user.accessMode === "ASSIGNED") where.OR = [{ assignedToId: user.id }, { id: user.id }];
+  const where = { mergedIntoId: null, ...browseWhere(user, "branchId", undefined, "assignedToId") };
 
   const customers = await prisma.customer.findMany({
     where,

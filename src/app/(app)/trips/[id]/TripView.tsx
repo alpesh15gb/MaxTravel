@@ -10,7 +10,7 @@ import CaseEditor from "@/app/(app)/cases/[id]/CaseEditor";
 import { SERVICE_ICON, SERVICE_LABEL } from "../TripsList";
 import AddServiceButton from "./AddServiceButton";
 import { isClosedCase } from "@/lib/case-constants";
-import { canEditCase, canAssignCase } from "@/lib/service-cases";
+import { canAssignCase } from "@/lib/service-cases";
 import { dateLabel, dateTimeLabel } from "@/lib/dates";
 import { inrAmount } from "@/lib/money";
 import { enumLabel } from "@/lib/labels";
@@ -36,11 +36,11 @@ export default function TripView({ user, trip, work, record, imported, owners, h
   const liveVisas = trip.services.filter(s => !s.dead && s.kind === "VISA");
   const paymentHref = `/payments?action=record&customer=${trip.customer.id}` + (liveBookings.length === 1 && !liveVisas.length ? `&booking=${liveBookings[0].href.split("/").pop()}` : liveVisas.length === 1 && !liveBookings.length ? `&visaCase=${liveVisas[0].href.split("/").pop()}` : "");
   type AddItem = { href: string; label: string; icon: IconName; service?: "VISA" | "QUOTE" };
-  const add: AddItem[] = closed ? [] : ([
+  const add: AddItem[] = closed || !trip.inScope ? [] : ([
     can("customer:create") && can("customer:edit") && can("ticketing:create") && { service: "QUOTE" as const, href: "", label: "Quote", icon: "compass" as const },
     can("ticketing:create") && { href: `/ticketing/new?case=${id}&product=FLIGHT`, label: "Flight", icon: "plane" as const },
     can("ticketing:create") && { href: `/ticketing/new?case=${id}&product=HOTEL`, label: "Hotel", icon: "board" as const },
-    can("visa:create") && canEditCase(user) && { service: "VISA" as const, href: "", label: "Visa", icon: "visa" as const },
+    can("visa:create") && trip.canEdit && { service: "VISA" as const, href: "", label: "Visa", icon: "visa" as const },
     can("ticketing:create") && { href: `/ticketing/new?case=${id}&product=BUS`, label: "Other", icon: "list" as const },
     can("payment:record") && { href: paymentHref, label: "Payment", icon: "wallet" as const },
     can("task:create") && { href: "#todos", label: "To-do", icon: "tasks" as const },
@@ -63,7 +63,7 @@ export default function TripView({ user, trip, work, record, imported, owners, h
         <div className="flex flex-wrap gap-2">
           {phone && <a className="btn-secondary" href={`tel:${phone}`}><Icon name="phone" size={16} />Call</a>}
           {trip.customer.email && <a className="btn-secondary" href={`mailto:${encodeURIComponent(trip.customer.email)}`}><Icon name="mail" size={16} />Email</a>}
-          {can("chat:use") && <Link className="btn-secondary" href={`/team-chat?case=${id}`}>Discuss</Link>}
+          {trip.inScope && can("chat:use") && <Link className="btn-secondary" href={`/team-chat?case=${id}`}>Discuss</Link>}
         </div>
       </div>
       <div><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Travel stage</p><Status>Work status: {enumLabel(trip.caseStatus)}</Status></div><TripStageBar stage={trip.stage} /></div>
@@ -108,7 +108,7 @@ export default function TripView({ user, trip, work, record, imported, owners, h
       <p className="mt-3 text-sm"><Link className="text-blue-700 underline" href={`/masters/${trip.customer.id}?tab=documents`}>Passports and traveller documents are on the customer page</Link></p>
     </section>}
 
-    {canEditCase(user) && <CaseEditor key={record.version} record={record} owners={owners} canAssign={canAssignCase(user)} />}
+    {trip.canEdit && <CaseEditor key={record.version} record={record} owners={owners} canAssign={trip.inScope && canAssignCase(user)} />}
 
     <details id="history" className="panel p-5" open={history.open}>
       <summary className="cursor-pointer text-lg font-semibold">History <span className="text-sm font-normal text-slate-500">· who changed what, and when</span></summary>

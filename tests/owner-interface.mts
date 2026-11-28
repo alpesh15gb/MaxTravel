@@ -147,7 +147,7 @@ try {
           await page.getByRole("button", { name: "+ New employee", exact: true }).click();
           const roleId = roles.get("TICKETING_EXECUTIVE")!;
           await page.getByRole("dialog").getByLabel("Role *", { exact: true }).selectOption(roleId);
-          check(`${viewport.width}: role chooser explains restricted financial access`, (await page.getByRole("dialog").getByRole("note").textContent())?.includes("Internal costs and profit are hidden."));
+          check(`${viewport.width}: role chooser explains restricted financial access`, (await page.getByRole("dialog").getByRole("note").textContent())?.includes("Financial data is restricted."));
           check(`${viewport.width}: no client runtime errors`, errors.length === 0);
         } catch (error) { await page.screenshot({ path: path.join(artifacts, `failure-${viewport.width}.png`), fullPage: true }); console.error((await page.locator("body").innerText()).slice(0,6000)); throw error; } finally { await context.close(); }
       }

@@ -2,6 +2,7 @@ import { getServerSession, type SessionUser } from "./session";
 import { can, canAny, accessModeFor } from "./rbac";
 import type { Permission } from "./permissions";
 import { redirect } from "next/navigation";
+import { canBrowseRecords } from "./record-access";
 import { randomUUID } from "node:crypto";
 
 export class ApiError extends Error {
@@ -59,7 +60,11 @@ export function scopeWhere(
   return { OR: or };
 }
 
-export { canTouchRecord } from "./record-access";
+export { canReadRecord, canTouchRecord } from "./record-access";
+
+export function browseWhere(...args: Parameters<typeof scopeWhere>): Record<string, unknown> {
+  return canBrowseRecords(args[0]) ? {} : scopeWhere(...args);
+}
 
 export function assertCan(user: SessionUser, p: Permission) {
   if (!can(user.permissions, p)) throw new ApiError(403, `Missing permission: ${p}`);

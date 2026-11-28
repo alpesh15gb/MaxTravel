@@ -12,7 +12,7 @@ export interface PipelineCase {
   travellers: string[]; destination: string; visaType: string;
   stageId: string; stageKey: string; stageName: string; stageSeq: number;
   createdAt: string; createdLabel: string; travelDate: string | null; travelLabel: string | null; travelInDays: number | null;
-  ownerName: string; docsTotal: number; docsReady: number;
+  inScope: boolean; ownerName: string; docsTotal: number; docsReady: number;
   balance: number | null; balanceLabel: string | null;
 }
 export interface PipelineStage { id: string; key: string; name: string; seq: number }
@@ -127,14 +127,14 @@ export default function VisaPipeline({ cases, stages, perms, initialQuery, initi
 
   /** The one stage a card may advance to. Decisions are never offered from a card. */
   function advanceTarget(c: PipelineCase): PipelineStage | undefined {
-    if (!perms.canMove) return undefined;
+    if (!perms.canMove || !c.inScope) return undefined;
     const here = orderedStages.findIndex(s => s.id === c.stageId);
     const next = here >= 0 ? orderedStages[here + 1] : undefined;
     return next && !DROP_BLOCKED.has(columnOf(next, stages)) ? next : undefined;
   }
 
   async function moveCase(c: PipelineCase, stage: PipelineStage) {
-    if (stage.id === c.stageId || busyId) return;
+    if (!perms.canMove || !c.inScope || stage.id === c.stageId || busyId) return;
     const previous = items;
     setBusyId(c.id); setNotice(null);
     setItems(curr => curr.map(x => x.id === c.id ? { ...x, stageId: stage.id, stageKey: stage.key, stageName: stage.name, stageSeq: stage.seq } : x));
@@ -164,7 +164,7 @@ export default function VisaPipeline({ cases, stages, perms, initialQuery, initi
     const outcome = outcomeFor(c);
     const deadline = deadlineFor(c);
     return <BoardCard key={c.id} busy={busy} dragging={dragId === c.id}
-      draggable={perms.canMove && !busyId}
+      draggable={perms.canMove && c.inScope && !busyId}
       onDragStart={e => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); setDragId(c.id); }}
       onDragEnd={() => { setDragId(null); setOverColumn(null); }}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-small font-semibold text-slate-500">{c.caseNo}{c.serviceCaseNo&&<span className="block text-xs text-slate-600 mt-1">{c.serviceCaseNo}</span>}</span><Status tone={outcome?.tone ?? "info"}>{c.stageName}</Status></div>

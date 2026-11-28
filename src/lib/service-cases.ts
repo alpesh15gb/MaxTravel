@@ -2,6 +2,7 @@ import {isClosedCase} from "./case-constants";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SessionUser } from "./session";
 import { ApiError, canTouchRecord, scopeWhere } from "./guard";
+import { canBrowseRecords } from "./record-access";
 import { nextReference,customerFor } from "./transactions";
 import { readCaseConfig } from "./case-config";
 import {ROLE_PERMISSIONS,type RoleKey} from "./permissions";
@@ -16,8 +17,16 @@ export function serviceCaseScope(user:SessionUser):Prisma.ServiceCaseWhereInput 
   if(user.accessMode==="BRANCH")return user.branchId?{branchId:user.branchId}:{id:"__none__"};
   return {OR:[...(user.role==="READ_ONLY"?[{customer:{assignedToId:user.id}}]:[]),{ownerId:user.id},{tasks:{some:{OR:[{ownerId:user.id,unassigned:false},{reviewerId:user.id}]}}},{createdById:user.id,customer:{assignedToId:user.id}},...(user.permissions.includes("ticketing:view")?[{bookings:{some:{ownerId:user.id}}}]:[]),...(user.permissions.includes("visa:view")?[{visaCases:{some:{ownerId:user.id}}}]:[]),...(user.permissions.includes("customer:view")?[{leads:{some:{ownerId:user.id}}}]:[])]};
 }
-export async function caseFor(db:Prisma.TransactionClient|PrismaClient,user:SessionUser,id:string){
-  const row=await db.serviceCase.findFirst({where:{AND:[serviceCaseScope(user),{OR:[{id},{caseNo:id}]}]}});
+export function caseReadScope(user: SessionUser): Prisma.ServiceCaseWhereInput {
+  return canBrowseRecords(user) ? {} : serviceCaseScope(user);
+}
+
+export const inCaseScope = async (db: Prisma.TransactionClient | PrismaClient, user: SessionUser, id: string) =>
+  user.accessMode === "ALL" || Boolean(await db.serviceCase.findFirst({ where: { AND: [{ id }, serviceCaseScope(user)] }, select: { id: true } }));
+
+export async function caseFor(db:Prisma.TransactionClient|PrismaClient,user:SessionUser,id:string, mode: "scoped" | "read" = "scoped"){
+  const scope = mode === "read" ? caseReadScope(user) : serviceCaseScope(user);
+  const row=await db.serviceCase.findFirst({where:{AND:[scope,{OR:[{id},{caseNo:id}]}]}});
   if(!row)throw new ApiError(404,"Case not found or outside your access.");return row;
 }
 export async function createServiceCase(tx:Prisma.TransactionClient,input:{customerId:string;branchId:string;ownerId:string;service:string;services?:readonly string[];title:string},actorId:string|null,options:{preserveAssignedOwner?:boolean;planningTask?:boolean}={}){

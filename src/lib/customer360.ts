@@ -3,7 +3,7 @@ import { customerSalesHistory } from "./customer-sales-history";
 import { prisma } from "./db";
 import type { SessionUser } from "./session";
 import { maskPassportFor } from "./serialize";
-import { canTouchRecord } from "./guard";
+import { canReadRecord, canTouchRecord } from "./guard";
 import { bookingCharge, hasCancellationAllocation, isWithdrawnBooking, balanceOf, netReceived, refundedTotal, receivablesFrom } from "./receivables";
 
 // All dates â†’ ISO strings; sensitive fields masked per permissions before leaving the server.
@@ -41,29 +41,29 @@ export async function loadCustomer360(customerId: string, user: SessionUser) {
       uploadLinks: { orderBy: { createdAt: "desc" }, take: 10 },
     },
   });
-  if (!c || !canTouchRecord(user, c)) return null;
+  if (!c || !canReadRecord(user, c)) return null;
+  const inScope = canTouchRecord(user, c);
   const can = (permission: string) => user.permissions.some(p => p === permission);
-  if (!can("traveller:view")) c.travellers = [];
+  if (!inScope || !can("traveller:view")) c.travellers = [];
   if (!can("visa:view")) c.visaCases = [];
   if (!can("ticketing:view")) c.bookings = [];
-  if (!can("document:view")) c.documents = [];
-  if (!can("payment:view")) c.payments = [];
-  if (!can("invoice:view")) c.invoices = [];
-  if (!can("refund:view")) c.refunds = [];
-  if (!can("task:view")) c.tasks = [];
-  if (!can("customer:edit") && !can("document:upload")) c.uploadLinks = [];
+  if (!inScope || !can("document:view")) c.documents = [];
+  if (!inScope || !can("payment:view")) c.payments = [];
+  if (!inScope || !can("invoice:view")) c.invoices = [];
+  if (!inScope || !can("refund:view")) c.refunds = [];
+  if (!inScope || !can("task:view")) c.tasks = [];
+  if (!inScope || (!can("customer:edit") && !can("document:upload"))) c.uploadLinks = [];
   if (user.accessMode === "ASSIGNED") {
-    c.visaCases = c.visaCases.filter(v => v.ownerId === user.id);
-    c.bookings = c.bookings.filter(b => b.ownerId === user.id);
     c.tasks = c.tasks.filter(t => t.ownerId === user.id || t.creatorId === user.id);
   }
-  if (!can("payment:view")) {
-    c.visaCases = c.visaCases.map(v => ({ ...v, visaFee: 0, serviceFee: 0, sellingPrice: 0, amountReceived: 0 }));
-    c.bookings = c.bookings.map(b => ({ ...b, fare: 0, taxes: 0, markup: 0, serviceFee: 0, sellingPrice: 0, supplierCost: 0, cancellationSupplierCharge: null, cancellationAgencyFee: null, payments: [], refunds: [] }));
-  }
+  const canSeeMoney = (record: Parameters<typeof canTouchRecord>[1]) => inScope && can("payment:view") && canTouchRecord(user, record);
+  c.visaCases = c.visaCases.map(v => canSeeMoney(v) ? v : { ...v, visaFee: 0, serviceFee: 0, sellingPrice: 0, amountReceived: 0 });
+  c.bookings = c.bookings.map(b => canSeeMoney(b) ? b : { ...b, fare: 0, taxes: 0, markup: 0, serviceFee: 0, sellingPrice: 0, supplierCost: 0, cancellationSupplierCharge: null, cancellationAgencyFee: null, payments: [], refunds: [] });
   if (!can("sensitive:view")) c.documents = c.documents.map(d => ({ ...d, extracted: null, warnings: null }));
   // Cross-module activity can contain money or sensitive details; restrict this consolidated feed.
-  if (!can("finance:internal") || !can("sensitive:view")) c.activities = [];
+  if (!inScope || !can("finance:internal") || !can("sensitive:view")) c.activities = [];
+
+  if (!inScope) c.notes = [];
 
   // Shared definition (lib/receivables): standalone invoices plus unpaid bookings and visa cases.
   const outstanding = receivablesFrom({

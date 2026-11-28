@@ -1,6 +1,6 @@
 import { prisma } from "./db";
 import type { SessionUser } from "./session";
-import { caseFor, childWorkScope } from "./service-cases";
+import { caseFor, childWorkScope, inCaseScope } from "./service-cases";
 import { taskScope } from "./work-engine";
 import { readableEvent, eventRef, codeWords } from "./history-words";
 
@@ -33,13 +33,16 @@ function describe(action: string, entity: string, ref: string, detail: string | 
 }
 
 export async function tripHistory(user: SessionUser, caseId: string, page: number): Promise<{ rows: TripHistoryRow[]; more: boolean }> {
-  const trip = await caseFor(prisma, user, caseId);
+  const trip = await caseFor(prisma, user, caseId, "read");
+  const inScope = await inCaseScope(prisma, user, trip.id);
+  const scopedPermissions = ["payment:view", "invoice:view", "refund:view", "document:view", "task:view", "supplier:view"];
+  const eventPermissions = user.permissions.filter(p => inScope || !scopedPermissions.includes(p));
   const take = Math.max(1, Math.floor(page)) * PAGE;
   const can = (p: string) => user.permissions.includes(p as SessionUser["permissions"][number]);
-  const events = prisma.serviceCaseEvent.findMany({ where: { caseId: trip.id, OR: [{ permission: null }, { permission: { in: [...user.permissions] } }] }, orderBy: [{ at: "desc" }, { id: "desc" }], take: take + 1 });
+  const events = prisma.serviceCaseEvent.findMany({ where: { caseId: trip.id, OR: [{ permission: null }, { permission: { in: eventPermissions } }] }, orderBy: [{ at: "desc" }, { id: "desc" }], take: take + 1 });
   let audits: Promise<{ id: string; at: Date; userId: string | null; action: string; entity: string; entityId: string | null; detail: string | null }[]> = Promise.resolve([]);
   const refs = new Map<string, { ref: string; href?: string }>([[`ServiceCase:${trip.id}`, { ref: trip.caseNo }]]);
-  if (can("audit:view")) {
+  if (inScope && can("audit:view")) {
     const [bookings, visas, tasks] = await Promise.all([
       can("ticketing:view") ? prisma.booking.findMany({ where: { AND: [{ serviceCaseId: trip.id }, childWorkScope(user)] }, select: { id: true, bookingNo: true } }) : [],
       can("visa:view") ? prisma.visaCase.findMany({ where: { AND: [{ serviceCaseId: trip.id }, childWorkScope(user)] }, select: { id: true, caseNo: true } }) : [],

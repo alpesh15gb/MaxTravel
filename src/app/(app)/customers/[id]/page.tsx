@@ -1,4 +1,4 @@
-import {canTouchRecord} from "@/lib/guard";
+import {canReadRecord,canTouchRecord} from "@/lib/guard";
 import { notFound, redirect } from "next/navigation";
 import { getServerSession } from "@/lib/session";
 import { loadCustomer360 } from "@/lib/customer360";
@@ -23,7 +23,9 @@ export default async function Customer360Page({
   }
   const { id } = await params;
   const alias=await prisma.customer.findUnique({where:{id}});
-  if(alias?.mergedIntoId&&canTouchRecord(user,alias))redirect(`/masters/${alias.mergedIntoId}`);
+  if(alias?.mergedIntoId&&canReadRecord(user,alias))redirect(`/masters/${alias.mergedIntoId}`);
+  const inScope = Boolean(alias && canTouchRecord(user, alias));
+  const scoped = (permission: Parameters<typeof can>[1]) => inScope && can(user.permissions, permission);
   const { tab } = await searchParams;
   const data = await loadCustomer360(id, user);
   if (!data) notFound();
@@ -31,28 +33,29 @@ export default async function Customer360Page({
   return (
     <>
     <Customer360View
-      secondaryActions={can(user.permissions,"audit:view")||can(user.permissions,"payment:view")?<>
-        <AuditTrailLink entity="Customer" entityId={id} allowed={can(user.permissions,"audit:view")} />
-        {can(user.permissions,"payment:view")&&<a className="btn-secondary" href={`/reports?report=statement&customerId=${encodeURIComponent(id)}`}>Customer statement</a>}
+      secondaryActions={scoped("audit:view")||scoped("payment:view")?<>
+        <AuditTrailLink entity="Customer" entityId={id} allowed={scoped("audit:view")} />
+        {scoped("payment:view")&&<a className="btn-secondary" href={`/reports?report=statement&customerId=${encodeURIComponent(id)}`}>Customer statement</a>}
       </>:undefined}
       data={data}
-      owners={["OWNER", "SUPER_ADMIN", "BRANCH_MANAGER"].includes(user.role) ? await prisma.user.findMany({where:{active:true,branchId:(await prisma.customer.findUniqueOrThrow({where:{id}})).branchId},select:{id:true,name:true},orderBy:{name:"asc"}}) : []}
+      owners={inScope && ["OWNER", "SUPER_ADMIN", "BRANCH_MANAGER"].includes(user.role) ? await prisma.user.findMany({where:{active:true,branchId:(await prisma.customer.findUniqueOrThrow({where:{id}})).branchId},select:{id:true,name:true},orderBy:{name:"asc"}}) : []}
       perms={{
-        sensitive: can(user.permissions, "sensitive:view"),
-        invoice: can(user.permissions, "invoice:create"),
+        sensitive: scoped("sensitive:view"),
+        invoice: scoped("invoice:create"),
         editCustomer: can(user.permissions, "customer:edit"),
-        finance: can(user.permissions, "payment:view"),
-        visibleTabs: ["overview", "notes", ...(can(user.permissions, "traveller:view") ? ["travellers"] : []), ...(can(user.permissions, "visa:view") ? ["visa"] : []), ...(can(user.permissions, "ticketing:view") ? ["tickets", "trips"] : []), ...(can(user.permissions, "document:view") ? ["documents"] : []), ...(can(user.permissions, "payment:view") ? ["payments"] : []), ...(can(user.permissions, "refund:view") ? ["refunds"] : []), ...(can(user.permissions, "task:view") ? ["tasks"] : []), ...(can(user.permissions, "payment:view") && can(user.permissions, "sensitive:view") ? ["activity"] : [])],
-        record: can(user.permissions, "payment:record"),
-        createVisa: can(user.permissions, "visa:create"),
-        createTicket: can(user.permissions, "ticketing:create"),
-        createTask: can(user.permissions, "task:create"),
-        requestDocs: can(user.permissions, "customer:edit") || can(user.permissions, "document:upload"),
+        editNotes: scoped("customer:edit"),
+        finance: scoped("payment:view"),
+        visibleTabs: ["overview", "notes", ...(scoped("traveller:view") ? ["travellers"] : []), ...(can(user.permissions, "visa:view") ? ["visa"] : []), ...(can(user.permissions, "ticketing:view") ? ["tickets", "trips"] : []), ...(scoped("document:view") ? ["documents"] : []), ...(scoped("payment:view") ? ["payments"] : []), ...(scoped("refund:view") ? ["refunds"] : []), ...(scoped("task:view") ? ["tasks"] : []), ...(scoped("payment:view") && scoped("sensitive:view") ? ["activity"] : [])],
+        record: scoped("payment:record"),
+        createVisa: scoped("visa:create"),
+        createTicket: scoped("ticketing:create"),
+        createTask: scoped("task:create"),
+        requestDocs: scoped("customer:edit") || scoped("document:upload"),
       }}
       initialTab={tab}
       permsExtra={{
-        addTraveller: can(user.permissions, "traveller:create"),
-        editTraveller: can(user.permissions, "traveller:edit"),
+        addTraveller: scoped("traveller:create"),
+        editTraveller: scoped("traveller:edit"),
         export: can(user.permissions, "export:data"),
       }}
     />

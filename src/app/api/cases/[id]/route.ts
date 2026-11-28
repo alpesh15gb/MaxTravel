@@ -4,14 +4,17 @@ import {z} from "zod";
 import {prisma} from "@/lib/db";
 import {ApiError,jsonError,requireSession} from "@/lib/guard";
 import {boundedJson} from "@/lib/bounded-json";
-import {CASE_READ,CASE_STATUSES,caseFor,canEditCase,assertCaseOwner} from "@/lib/service-cases";
+import {CASE_READ,CASE_STATUSES,caseFor,canEditCase,assertCaseOwner,inCaseScope} from "@/lib/service-cases";
 import {readCaseConfig} from "@/lib/case-config";
 import {isClosedCase} from "@/lib/case-constants";
 const input=z.object({requestKey:z.string().uuid(),version:z.string().datetime(),status:z.enum(CASE_STATUSES),note:z.string().trim().min(3).max(4000),ownerId:z.string().min(1).max(200),nextFollowUpAt:z.string().datetime().nullable()}).strict();
 export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){try{const user=await requireSession([...CASE_READ]);if(!canEditCase(user))throw new ApiError(403,"Your role cannot update case tracking.");const {id}=await params,data=input.parse(await boundedJson(req));const hash=createHash("sha256").update(JSON.stringify({id,...data})).digest("hex");const record=await prisma.$transaction(async tx=>{
- const row=await caseFor(tx,user,id);const prior=await tx.serviceCaseMutation.findUnique({where:{actorId_requestKey:{actorId:user.id,requestKey:data.requestKey}}});if(prior){if(prior.bodyHash!==hash||prior.caseId!==row.id)throw new ApiError(409,"This request reference belongs to different changes.");return row;}
+ const row=await caseFor(tx,user,id,"read");const prior=await tx.serviceCaseMutation.findUnique({where:{actorId_requestKey:{actorId:user.id,requestKey:data.requestKey}}});if(prior){if(prior.bodyHash!==hash||prior.caseId!==row.id)throw new ApiError(409,"This request reference belongs to different changes.");return row;}
  if(row.updatedAt.toISOString()!==data.version)throw new ApiError(409,"The case changed. Your note is preserved; refresh and review the latest case before saving again.");
- if(data.ownerId!==row.ownerId)await assertCaseOwner(tx,user,data.ownerId,row.branchId);
+ if(data.ownerId!==row.ownerId){
+   if(!await inCaseScope(tx,user,row.id))throw new ApiError(403,"Case reassignment is outside your access.");
+   await assertCaseOwner(tx,user,data.ownerId,row.branchId);
+ }
  const closed=["COMPLETED","CANCELLED"].includes(data.status);if(closed&&data.nextFollowUpAt)throw new ApiError(400,"Clear the next follow-up when closing a case.");
  if(data.status==="COMPLETED"&&row.status!=="COMPLETED"){const issues=await caseCompletionIssues(tx,row.id,new Date(),false);if(issues.length)throw new ApiError(409,issues.join(" "));}
  const config=readCaseConfig((await tx.settings.findUnique({where:{key:"case.configuration"}}))?.value);

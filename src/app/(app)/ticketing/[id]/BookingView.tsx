@@ -42,7 +42,7 @@ type B = {
   reissueOf: { id: string; bookingNo: string; pnr: string | null } | null;
 };
 
-type Perms = { customerMaster:boolean;email:boolean;audit: boolean; invoice: boolean; edit: boolean; record: boolean; reissue: boolean; money: boolean; internalFinance: boolean; refund: boolean };
+type Perms = { custody: boolean; customerMaster:boolean;email:boolean;audit: boolean; invoice: boolean; edit: boolean; record: boolean; reissue: boolean; money: boolean; internalFinance: boolean; refund: boolean };
 type SupplierOpt = { id: string; name: string };
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
@@ -161,7 +161,7 @@ export default function BookingView({ b, perms, suppliers, passengerOptions }: {
         </div>
       </section>
 
-      <RecordSectionNav label="Booking sections" sections={[{id:"booking-travel",label:hotel?"Stay details":"Flight tickets"},...(perms.money?[{id:"booking-money",label:"Payments & refunds"},{id:"booking-pricing",label:"Price & charges"}]:[]),{id:"booking-facts",label:"Booking facts"},{id:"booking-travellers",label:hotel?"Guests":"Passengers"},...(withdrawn?[{id:"cancellation-settlement",label:"Cancellation settlement"},...(b.gdsSource!=="TRIPJACK_API"?[{id:"booking-document-history",label:"Document history"}]:[])]:b.gdsSource!=="TRIPJACK_API"?[{id:"booking-custody",label:"Tickets & delivery"},{id:"booking-collections",label:"Collect payment"},{id:"customer-email",label:"Customer email"}]:[])]}/>
+      <RecordSectionNav label="Booking sections" sections={[{id:"booking-travel",label:hotel?"Stay details":"Flight tickets"},...(perms.money?[{id:"booking-money",label:"Payments & refunds"},{id:"booking-pricing",label:"Price & charges"}]:[]),{id:"booking-facts",label:"Booking facts"},{id:"booking-travellers",label:hotel?"Guests":"Passengers"},...(withdrawn?[{id:"cancellation-settlement",label:"Cancellation settlement"},...(perms.custody&&b.gdsSource!=="TRIPJACK_API"?[{id:"booking-document-history",label:"Document history"}]:[])]:perms.custody&&b.gdsSource!=="TRIPJACK_API"?[{id:"booking-custody",label:"Tickets & delivery"},{id:"booking-collections",label:"Collect payment"},{id:"customer-email",label:"Customer email"}]:[])]}/>
       <div className="record-next-step"><span>Next step</span><strong>{b.gdsSource==="TRIPJACK_API"?"Use Online bookings for supplier actions":withdrawn?"Review cancellation settlement and any outstanding refund":hotel&&b.status!=="CONFIRMED"?"Check the stay details before recording supplier confirmation":!hotel&&!b.tickets.length?"Record airline-issued tickets when available":"Review travel details and the current customer balance"}</strong>{withdrawn&&<a className="btn-secondary" href="#cancellation-settlement">Review settlement</a>}</div>
       {b.gdsSource === "TRIPJACK_API" ? <div className="panel mb-4 p-4 text-sm text-slate-600">This booking is managed by the booking platform. <Link className="font-semibold text-teal-700 underline" href="/online-bookings">Open online bookings for live status, cancellation and refunds</Link>.</div> : <div className="mb-4 flex flex-wrap gap-2">
         {perms.record && outstanding > 0 && <Link className="btn-secondary" href={`/payments?action=record&customer=${b.customer.id}&booking=${b.id}`}>Record payment</Link>}
@@ -358,7 +358,7 @@ export default function BookingView({ b, perms, suppliers, passengerOptions }: {
       </div>
 
       {hotel&&showHotelConfirmation&&<HotelConfirmationForm b={b} onClose={()=>setShowHotelConfirmation(false)}/>}
-      {b.gdsSource!=="TRIPJACK_API"&&(withdrawn?<details id="booking-document-history" className="panel p-5"><summary className="cursor-pointer font-semibold">Travel documents & delivery history</summary><div className="mt-4"><BookingCustody key={b.id+":"+b.revision} bookingId={b.id}/></div></details>:<BookingCustody key={b.id+":"+b.revision} bookingId={b.id}/>)}
+      {perms.custody&&b.gdsSource!=="TRIPJACK_API"&&(withdrawn?<details id="booking-document-history" className="panel p-5"><summary className="cursor-pointer font-semibold">Travel documents & delivery history</summary><div className="mt-4"><BookingCustody key={b.id+":"+b.revision} bookingId={b.id}/></div></details>:<BookingCustody key={b.id+":"+b.revision} bookingId={b.id}/>)}
       {showPassengers && <PassengerForm b={b} options={passengerOptions} onClose={() => setShowPassengers(false)} />}
       {!hotel && showTickets && <TicketForm b={b} onClose={() => setShowTickets(false)} />}
       {cancelTo && (

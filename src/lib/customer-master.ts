@@ -3,7 +3,7 @@ import {salesRecoveryContext} from "./sales-recovery-context";
 import {createHash,createHmac,randomUUID} from "node:crypto";
 import type {Prisma,PrismaClient} from "@prisma/client";
 import {z} from "zod";
-import {ApiError,canTouchRecord} from "./guard";
+import {ApiError,canReadRecord,canTouchRecord} from "./guard";
 import type {SessionUser} from "./session";
 import {seal,unseal} from "./staff-security";
 import {encryptionConfigured} from "./sensitive-encryption";
@@ -17,7 +17,7 @@ const normalize=(v:string)=>v.normalize("NFKC").trim().replace(/\s+/g," ").toLow
 const hint=(v:string)=>"******"+(v.length>4?v.slice(-4):"");
 export function masterLookup(value:string){if(!encryptionConfigured())throw new ApiError(503,"Secure profile storage is not configured.");return createHmac("sha256",Buffer.from(process.env.CRM_DATA_ENCRYPTION_KEY!,"hex")).update("master:"+value.replace(/\s/g,"").toUpperCase()).digest("hex");}
 function unpack(raw:string|null,context:string):ProfileValues {if(!raw)return {};try{const values=JSON.parse(unseal(raw,context));if(context.startsWith("customer-master:")&&values.contactMethod&&!new Set(["EMAIL","CALL"]).has(values.contactMethod))values.contactMethod="EMAIL";return values;}catch{throw new ApiError(503,"This saved profile needs its original encryption key. Contact your operator; do not overwrite it.");}}
-async function customer(db:Db,user:SessionUser,id:string){const c=await db.customer.findUnique({where:{id},include});if(!c||!canTouchRecord(user,c))throw new ApiError(404,"Customer master unavailable.");if(c.mergedIntoId)throw new ApiError(409,"This customer was consolidated. Open the retained master.");return c;}
+async function customer(db:Db,user:SessionUser,id:string,shared=false){const c=await db.customer.findUnique({where:{id},include});if(!c||!(shared?canReadRecord(user,c):canTouchRecord(user,c)))throw new ApiError(404,"Customer master unavailable.");if(c.mergedIntoId)throw new ApiError(409,"This customer was consolidated. Open the retained master.");return c;}
 type Loaded=Awaited<ReturnType<typeof customer>>;
 function revision(c:Loaded){return hash(c);}
 function changedFields(before:object,after:object){const old=before as Record<string,unknown>,next=after as Record<string,unknown>;return Object.keys(next).filter(k=>{let a=old[k];const b=next[k];if(a instanceof Date)a=a.toISOString().slice(0,10);return JSON.stringify(a??"")!==JSON.stringify(b??"");});}
@@ -25,14 +25,14 @@ function changedFields(before:object,after:object){const old=before as Record<st
 export const masterEnvelope=z.object({action:z.enum(["CUSTOMER","ASSIGN","TRAVELLER","CREATE_TRAVELLER","LOYALTY","REMOVE_LOYALTY","IDENTITY","REMOVE_IDENTITY"]),requestKey:z.uuid(),baseRevision:z.string().regex(/^[a-f0-9]{64}$/),travellerId:z.string().max(200).optional(),rowId:z.string().max(200).optional(),data:z.unknown().optional()}).strict();
 export async function readMaster(db:Db,user:SessionUser,id:string,auditAccess=false){
  permission(user,"customer:view");
- const c=await customer(db,user,id),sensitive=user.permissions.includes("sensitive:view"),canTravellers=user.permissions.includes("traveller:view"),canDocuments=user.permissions.includes("document:view");
+ const c=await customer(db,user,id,true),inScope=canTouchRecord(user,c),sensitive=inScope&&user.permissions.includes("sensitive:view"),canTravellers=inScope&&user.permissions.includes("traveller:view"),canDocuments=inScope&&user.permissions.includes("document:view");
  if(auditAccess&&sensitive&&(c.profileData||canTravellers&&c.travellers.some(t=>t.passportNumber||t.knownTravellerNumber||t.frequentFlyer||t.profileData||t.loyaltyMemberships.length||t.identityDocuments.length)))await db.auditLog.create({data:{userId:user.id,action:"MASTER_VIEW",entity:"Customer",entityId:id,detail:JSON.stringify({customerId:id,fields:["protectedTravellerProfile"]})}});
  const customerDetails=unpack(c.profileData,"customer-master:"+c.id);if(!sensitive)for(const f of customerMasterFields.flatMap(g=>g.fields).filter(f=>f.private))delete customerDetails[f.key];
  const personIds=canTravellers?c.travellers.map(t=>t.id):[];
  const auditWhere:Prisma.AuditLogWhereInput={OR:[{action:{startsWith:"MASTER_"},detail:{contains:'"customerId":'+JSON.stringify(id)}},{entity:"Customer",entityId:id},...(personIds.length?[{entity:"Traveller",entityId:{in:personIds}},{entity:"TravellerLoyaltyMembership",entityId:{in:c.travellers.flatMap(t=>t.loyaltyMemberships.map(x=>x.id))}},{entity:"TravellerIdentityDocument",entityId:{in:c.travellers.flatMap(t=>t.identityDocuments.map(x=>x.id))}}]:[]),...(canDocuments?[{entity:"Document",entityId:{in:c.documents.map(d=>d.id)}}]:[])]};
- const canAssign=user.permissions.includes("customer:edit")&&["OWNER","SUPER_ADMIN","BRANCH_MANAGER"].includes(user.role);
+ const canAssign=inScope&&user.permissions.includes("customer:edit")&&["OWNER","SUPER_ADMIN","BRANCH_MANAGER"].includes(user.role);
  const managers=canAssign?(await db.user.findMany({where:{active:true,branchId:c.branchId},select:{id:true,name:true,role:{select:{key:true,name:true}}},orderBy:{name:"asc"}})).filter(person=>ROLE_PERMISSIONS[person.role.key as RoleKey]?.includes("customer:view")).map(person=>({id:person.id,name:person.name,role:person.role.name})):[];
- const audit=await db.auditLog.findMany({where:auditWhere,include:{user:{select:{name:true}}},orderBy:{at:"desc"},take:100});
+ const audit=inScope?await db.auditLog.findMany({where:auditWhere,include:{user:{select:{name:true}}},orderBy:{at:"desc"},take:100}):[];
  return {managers,actorContext:user.sessionId?salesRecoveryContext(user):null,revision:revision(c),encryptionReady:encryptionConfigured(),customer:{relationshipManager:c.assignedTo,branch:c.branch.name,id:c.id,code:c.code,name:c.name,type:c.type,phone:c.phone,email:c.email??"",city:c.city,address:c.address??"",companyName:c.companyName??"",gstNumber:c.gstNumber??"",status:c.status,details:customerDetails},
  travellers:canTravellers?c.travellers.map(t=>{const details=unpack(t.profileData,"traveller-master:"+t.id);if(!sensitive)for(const f of travellerMasterFields.flatMap(g=>g.fields).filter(f=>f.private))delete details[f.key];return {id:t.id,fullName:t.fullName,relation:t.relation,dateOfBirth:t.dateOfBirth?.toISOString().slice(0,10)??"",gender:t.gender??"",nationality:t.nationality,primary:t.primary,knownTravellerNumber:sensitive?t.knownTravellerNumber??"":"",details,legacyFrequentFlyer:t.frequentFlyer?(sensitive?t.frequentFlyer:hint(t.frequentFlyer)):null,
  legacyPassport:t.passportNumber?{number:sensitive?t.passportNumber:null,numberHint:hint(t.passportNumber),issueDate:t.passportIssueDate?.toISOString().slice(0,10)??"",expiryDate:t.passportExpiry?.toISOString().slice(0,10)??"",placeOfIssue:t.passportPlace??""}:null,
@@ -40,13 +40,14 @@ export async function readMaster(db:Db,user:SessionUser,id:string,auditAccess=fa
  identities:t.identityDocuments.map(d=>({id:d.id,kind:d.kind,documentNumber:sensitive?unseal(d.documentNumber,"identity:"+d.id):null,numberHint:hint(unseal(d.documentNumber,"identity:"+d.id)),issuingCountry:d.issuingCountry,nationality:d.nationality??"",issueDate:d.issueDate??"",expiryDate:d.expiryDate??"",placeOfIssue:d.placeOfIssue??"",validFrom:d.validFrom??"",validFor:d.validFor??"",maximumStayDays:d.maximumStayDays??"",visaType:d.visaType??"",entries:d.entries??"",primaryPassport:d.primaryPassport,fileDocumentId:d.fileDocumentId}))};}):[],
  documents:canDocuments?c.documents.map(d=>({...d,expiryDate:d.expiryDate?.toISOString().slice(0,10)??"",uploadedAt:d.uploadedAt?.toISOString()??null})):[],
  audit:audit.map(a=>({id:a.id,at:a.at.toISOString(),actor:a.user?.name??"System / former staff",travellerName:canTravellers?(()=>{try{return c.travellers.find(t=>t.id===JSON.parse(a.detail??"{}").travellerId)?.fullName??null;}catch{return null;}})():null,action:a.action,entity:a.entity,fields:a.action.startsWith("MASTER_")?(()=>{try{return (JSON.parse(a.detail??"{}").fields??[]) as string[];}catch{return [];}})():[]})),
- permissions:{email:user.permissions.includes("email:send"),assign:canAssign,viewTravellers:canTravellers,viewDocuments:canDocuments,customer:user.permissions.includes("customer:edit"),traveller:user.permissions.includes("traveller:edit"),createTraveller:user.permissions.includes("traveller:create"),upload:user.permissions.includes("document:upload"),sensitive,export:user.permissions.includes("export:data")}};
+ permissions:{email:inScope&&user.permissions.includes("email:send"),assign:canAssign,viewTravellers:canTravellers,viewDocuments:canDocuments,customer:user.permissions.includes("customer:edit"),traveller:inScope&&user.permissions.includes("traveller:edit"),removeTravellerDetails:inScope&&user.permissions.includes("traveller:delete"),createTraveller:inScope&&user.permissions.includes("traveller:create"),upload:inScope&&user.permissions.includes("document:upload"),sensitive,export:user.permissions.includes("export:data")}};
 }
 export type CustomerMasterData=Awaited<ReturnType<typeof readMaster>>;
 function permission(user:SessionUser,value:string){if(!user.permissions.includes(value as never))throw new ApiError(403,"You do not have permission for this master action.");}
 function secure(){if(!encryptionConfigured())throw new ApiError(503,"Secure profile storage must be configured before saving private traveller profiles.");}
 export async function mutateMaster(db:PrismaClient,user:SessionUser,id:string,input:unknown){const b=masterEnvelope.parse(input),bodyHash=hash(b);permission(user,["CUSTOMER","ASSIGN"].includes(b.action)?"customer:edit":b.action==="CREATE_TRAVELLER"?"traveller:create":"traveller:edit");secure();return db.$transaction(async tx=>{
- const c=await customer(tx,user,id);
+ if (b.action === "REMOVE_LOYALTY" || b.action === "REMOVE_IDENTITY") permission(user,"traveller:delete");
+ const c=await customer(tx,user,id,b.action==="CUSTOMER");
  const needed=["CUSTOMER","ASSIGN"].includes(b.action)?"customer:edit":b.action==="CREATE_TRAVELLER"?"traveller:create":"traveller:edit";permission(user,needed);secure();
  const previous=await tx.masterMutation.findUnique({where:{actorId_requestKey:{actorId:user.id,requestKey:b.requestKey}}});
  if(previous){if(previous.customerId!==id||previous.bodyHash!==bodyHash)throw new ApiError(409,"This save reference belongs to different changes.");return {...JSON.parse(previous.result),replayed:true};}
@@ -59,7 +60,7 @@ export async function mutateMaster(db:PrismaClient,user:SessionUser,id:string,in
   await tx.customer.update({where:{id},data:{assignedToId:manager.id}});fields=changedFields(c,data);
  }else if(b.action==="CUSTOMER"){
   const data=z.object({core:customerCoreSchema,details:customerProfileSchema}).strict().parse(b.data);
-  if(data.details.payerPan!==undefined&&!user.permissions.includes("sensitive:view"))throw new ApiError(403,"Payer PAN requires sensitive-data permission.");if(data.details.payerPan)data.details.payerPan=String(data.details.payerPan).toUpperCase();
+  if(data.details.payerPan!==undefined&&(!canTouchRecord(user,c)||!user.permissions.includes("sensitive:view")))throw new ApiError(403,"Payer PAN requires sensitive-data permission.");if(data.details.payerPan)data.details.payerPan=String(data.details.payerPan).toUpperCase();
   const previousDetails=unpack(c.profileData,"customer-master:"+id),details={...previousDetails,...data.details};
   if(data.core.type!=="INDIVIDUAL"&&!data.core.companyName)throw new ApiError(400,"Enter the company or agency name.");
   const changes={...data.core,email:data.core.email||null,companyName:data.core.companyName||null,gstNumber:data.core.gstNumber||null,profileData:seal(JSON.stringify(details),"customer-master:"+id)};

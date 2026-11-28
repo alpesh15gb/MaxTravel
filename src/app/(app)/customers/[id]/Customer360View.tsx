@@ -23,7 +23,7 @@ export type Perms = {
   sensitive: boolean; record: boolean; createVisa: boolean;
   createTicket: boolean; createTask: boolean; requestDocs: boolean;
   addTraveller?: boolean; editTraveller?: boolean; export?: boolean;
-  invoice?: boolean; finance?: boolean; visibleTabs?: string[]; editCustomer?: boolean;
+  invoice?: boolean; finance?: boolean; visibleTabs?: string[]; editCustomer?: boolean; editNotes?: boolean;
 };
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
@@ -144,7 +144,7 @@ export default function Customer360View({ data, perms, initialTab, permsExtra, o
       {tab === "payments" && <Payments data={data} />}
       {tab === "refunds" && <Refunds data={data} />}
       {tab === "tasks" && <Tasks data={data} />}
-      {tab === "notes" && <Notes data={data} canEdit={!!p.editCustomer} />}
+      {tab === "notes" && <Notes data={data} canEdit={p.editNotes ?? !!p.editCustomer} />}
       {tab === "activity" && <Activity data={data} />}
 
       {toast}

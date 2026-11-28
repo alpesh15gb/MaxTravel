@@ -77,6 +77,14 @@ try {
   assert.deepEqual(multiDetail.plannedServices, ["FLIGHT", "HOTEL", "VISA", "OTHER"]);
   assert.equal(await db.serviceWork.count({ where: { caseId: multi.id } }), 4);
   assert.equal(await db.task.count({ where: { serviceCaseId: multi.id } }), 4);
+  await db.serviceCase.createMany({ data: Array.from({ length: 501 }, (_, i) => ({
+    id: `bulk-${i}`, caseNo: `MAX-bulk-${i}`, customerId: "cust-b", ownerId: "owner", branchId: "branch-a", service: "FLIGHT", title: "Bulk trip",
+  })) });
+  const lastPage = await readTrips({ ...staff, permissions: [...staff.permissions, "records:view-all"] }, { page: 11 });
+  assert.equal(lastPage.total, 505);
+  assert.equal(lastPage.rows.length, 5);
+  assert.equal(lastPage.capped, false);
+  assert.equal(new Set(lastPage.rows.map(row => row.id)).size, 5);
   console.log("Trip read model passed: scoped list, stage counts, filters, detail, money gating, multi-service case registration.");
 } finally {
   await db.$disconnect();

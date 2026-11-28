@@ -2,7 +2,7 @@ import {canViewInternalFinance} from "@/lib/finance-policy";
 import {bookingCharge} from "@/lib/receivables";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { requirePage, canTouchRecord } from "@/lib/guard";
+import { requirePage, canReadRecord, canTouchRecord } from "@/lib/guard";
 import { can } from "@/lib/rbac";
 import GenericBooking from "@/components/GenericBooking";
 import BookingCustody from "@/components/BookingCustody";
@@ -31,16 +31,18 @@ export default async function BookingPage({ params }: { params: Promise<{ id: st
       reissueOf: { select: { id: true, bookingNo: true, pnr: true } },
     },
   });
-  if (!b || !canTouchRecord(user, b)) notFound();
+  if (!b || !canReadRecord(user, b)) notFound();
+  const inScope = canTouchRecord(user, b);
+  const scoped = (p: Parameters<typeof can>[1]) => inScope && can(user.permissions, p);
   const issuers = await prisma.user.findMany({ where: { employeeCode: { in: b.tickets.flatMap(t => (t.issuedBy ? [t.issuedBy] : [])) } }, select: { employeeCode: true, name: true } });
   const issuerNames = new Map(issuers.map(u => [u.employeeCode, u.name]));
   const suppliers = await prisma.supplier.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
   // Fare, receipts and refunds are financial position: hidden without payment:view, like the
   // list-page balance and Customer 360. Masking happens here so the client never receives them.
-  const showMoney = can(user.permissions, "payment:view");
+  const showMoney = scoped("payment:view");
   const internalFinance = showMoney && canViewInternalFinance(user);
 
-  if(!["FLIGHT","HOTEL"].includes(b.product))return <><GenericBooking key={b.id} b={{id:b.id,bookingNo:b.bookingNo,product:b.product,customerName:b.customer.name,customerId:b.customerId,serviceCaseId:b.serviceCaseId,serviceCaseNo:b.serviceCase?.caseNo??null,status:b.status,sector:b.sector,serviceDescription:b.serviceDescription,pnr:b.pnr,travelDate:b.travelDate?.toISOString()??null,travelEndDate:b.travelEndDate?.toISOString()??null,travelScope:b.travelScope,hotelName:b.hotelName,hotelCheckIn:b.hotelCheckIn?.toISOString()??null,hotelCheckOut:b.hotelCheckOut?.toISOString()??null,updatedAt:b.updatedAt.toISOString(),travellers:b.travellers.map(t=>t.traveller.fullName),edit:b.gdsSource!=="TRIPJACK_API"&&can(user.permissions,"ticketing:edit")}}/><div className="workspace-page"><BookingCustody key={b.id+":"+b.updatedAt.toISOString()} bookingId={b.id}/></div></>;
+  if(!["FLIGHT","HOTEL"].includes(b.product))return <><GenericBooking key={b.id} b={{id:b.id,bookingNo:b.bookingNo,product:b.product,customerName:b.customer.name,customerId:b.customerId,serviceCaseId:b.serviceCaseId,serviceCaseNo:b.serviceCase?.caseNo??null,status:b.status,sector:b.sector,serviceDescription:b.serviceDescription,pnr:b.pnr,travelDate:b.travelDate?.toISOString()??null,travelEndDate:b.travelEndDate?.toISOString()??null,travelScope:b.travelScope,hotelName:b.hotelName,hotelCheckIn:b.hotelCheckIn?.toISOString()??null,hotelCheckOut:b.hotelCheckOut?.toISOString()??null,updatedAt:b.updatedAt.toISOString(),travellers:b.travellers.map(t=>t.traveller.fullName),edit:b.gdsSource!=="TRIPJACK_API"&&scoped("ticketing:edit")}}/>{inScope&&<div className="workspace-page"><BookingCustody key={b.id+":"+b.updatedAt.toISOString()} bookingId={b.id}/></div>}</>;
   return (
     <>
       {b.travellers.some(t=>t.loyaltyProgram)&&<section className="workspace-page"><h2 className="font-semibold">Recorded frequent-flyer selection</h2>{b.travellers.filter(t=>t.loyaltyProgram).map(t=><p key={t.id}>{t.traveller.fullName} · {t.loyaltyProgram} · {t.loyaltyNumberHint}</p>)}<p className="text-sm">Confirm airline acceptance separately.</p></section>}
@@ -62,7 +64,7 @@ export default async function BookingPage({ params }: { params: Promise<{ id: st
         owner: b.owner.name, branch: b.branch.name,
         travellers: b.travellers.map((bt) => ({
           id: bt.traveller.id, fullName: bt.traveller.fullName, relation: bt.traveller.relation,
-          passportNumber: can(user.permissions, "sensitive:view")
+          passportNumber: scoped("sensitive:view")
             ? bt.traveller.passportNumber
             : bt.traveller.passportNumber ? "••••••" + (bt.traveller.passportNumber ?? "").slice(-4) : null,
         })),
@@ -86,16 +88,16 @@ export default async function BookingPage({ params }: { params: Promise<{ id: st
       }}
       passengerOptions={b.customer.travellers.map(t => ({ id: t.id, fullName: t.fullName }))}
       suppliers={suppliers}
-      perms={{customerMaster:can(user.permissions,"customer:view")&&canTouchRecord(user,b.customer),email:can(user.permissions,"email:send"),
-        audit: can(user.permissions, "audit:view"),
-        edit: b.gdsSource !== "TRIPJACK_API" && can(user.permissions, "ticketing:edit"),
-        record: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && can(user.permissions, "payment:record"),
-        invoice: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && can(user.permissions, "invoice:create"),
-        reissue: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && can(user.permissions, "reissue:manage"),
+      perms={{custody:inScope,customerMaster:can(user.permissions,"customer:view")&&canReadRecord(user,b.customer),email:scoped("email:send"),
+        audit: scoped("audit:view"),
+        edit: b.gdsSource !== "TRIPJACK_API" && scoped("ticketing:edit"),
+        record: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && scoped("payment:record"),
+        invoice: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && scoped("invoice:create"),
+        reissue: b.currency==="INR"&&b.gdsSource !== "TRIPJACK_API" && scoped("reissue:manage"),
         money: showMoney,
         internalFinance,
         // Cancelling a sale that still holds customer money raises a refund, so it needs refund:manage.
-        refund: b.currency==="INR"&&can(user.permissions, "refund:manage"),
+        refund: b.currency==="INR"&&scoped("refund:manage"),
       }}
     />
     </>

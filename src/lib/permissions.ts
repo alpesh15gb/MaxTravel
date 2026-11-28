@@ -5,6 +5,7 @@ export type Permission =
   | "work:team" | "work:assign" | "work:review" | "work:report" | "case:assign"
   | "dashboard:view"
   | "search:use"
+  | "records:view-all"
   | "customer:view" | "customer:create" | "customer:edit" | "customer:delete"
   | "traveller:view" | "traveller:create" | "traveller:edit" | "traveller:delete"
   | "visa:view" | "visa:create" | "visa:edit" | "visa:delete" | "visa:approve"
@@ -31,6 +32,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "chat:use",
   "work:team", "work:assign", "work:review", "work:report", "case:assign",
   "dashboard:view", "search:use",
+  "records:view-all",
   "customer:view", "customer:create", "customer:edit", "customer:delete",
   "traveller:view", "traveller:create", "traveller:edit", "traveller:delete",
   "visa:view", "visa:create", "visa:edit", "visa:delete", "visa:approve",
@@ -118,8 +120,6 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "visa:view", "visa:create", "visa:edit", "visa:approve",
     "checklist:view", "checklist:edit",
     "document:view", "document:upload", "document:verify", "sensitive:view",
-    "payment:view",
-    "invoice:view",
     "task:view", "task:create", "task:edit",
     "supplier:view",
     "employee:view",
@@ -141,9 +141,6 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "ticketing:view", "ticketing:create", "ticketing:edit",
     "reissue:manage",
     "document:view", "document:upload", "sensitive:view",
-    "payment:view",
-    "invoice:view",
-    "refund:view", "refund:manage",
     "task:view", "task:create", "task:edit",
     "supplier:view",
     "employee:view",
@@ -158,7 +155,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "task:view", "task:create", "task:edit",
     "supplier:view",
   ),
-  // Combined operational role; all record access remains assignment-scoped.
+  // Combined operational role with assignment-scoped edits.
   TRAVEL_EXECUTIVE: R(
     "dashboard:view", "search:use",
     "customer:view", "customer:edit",
@@ -175,7 +172,6 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "visa:view", "visa:create",
     "ticketing:view", "ticketing:create",
     "document:view", "document:upload",
-    "payment:view",
     "task:view", "task:create", "task:edit",
   ),
   ACCOUNTS: R(
@@ -228,4 +224,8 @@ for(const role of Object.keys(ROLE_PERMISSIONS) as RoleKey[])if(role!=="READ_ONL
 
 for(const role of ["OWNER","BRANCH_MANAGER","VISA_MANAGER","VISA_EXECUTIVE","TICKETING_MANAGER","TICKETING_EXECUTIVE","TRAVEL_EXECUTIVE","OPERATIONS","ACCOUNTS"] as RoleKey[]){if(ROLE_PERMISSIONS[role]&&!ROLE_PERMISSIONS[role].includes("email:send"))ROLE_PERMISSIONS[role].push("email:send");}
 
-for(const role of ["OWNER","BRANCH_MANAGER","VISA_MANAGER","VISA_EXECUTIVE","TICKETING_MANAGER","TICKETING_EXECUTIVE","TRAVEL_EXECUTIVE","OPERATIONS","ACCOUNTS"] as RoleKey[]){if(!ROLE_PERMISSIONS[role].includes("payment:request"))ROLE_PERMISSIONS[role].push("payment:request");}
+for (const permissions of Object.values(ROLE_PERMISSIONS)) {
+  if (permissions.includes("customer:view") && !permissions.includes("records:view-all")) permissions.push("records:view-all");
+  if (permissions.includes("payment:view") && !permissions.includes("payment:request")) permissions.push("payment:request");
+}
+ROLE_PERMISSIONS.TICKETING_EXECUTIVE.push("customer:edit");

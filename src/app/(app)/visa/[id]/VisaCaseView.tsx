@@ -57,7 +57,7 @@ type VC = {
 };
 
 type Stage = { id: string; key: string; name: string; seq: number };
-type Perms = {customerMaster:boolean; audit: boolean; edit: boolean; verify: boolean; reuseDocs: boolean; record: boolean; internalFinance: boolean; money: boolean };
+type Perms = {customerMaster:boolean; audit: boolean; edit: boolean; changeStage: boolean; verify: boolean; reuseDocs: boolean; record: boolean; internalFinance: boolean; money: boolean };
 
 // Document states use the same tones as every other status badge in the app.
 const docTone = (s: string): Tone => {
@@ -164,7 +164,7 @@ export default function VisaCaseView({ vc, stages, perms, suppliers }: {
             </div>
             <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 !list-none !p-0" aria-label="Visa phases">{VISA_PHASES.map((p,i) => <li key={p.id} aria-current={phase.id===p.id?"step":undefined} className={`rounded-lg p-3 text-sm ${phase.id===p.id?"bg-teal-50 font-semibold text-teal-900":"bg-slate-50 text-slate-600"}`}><span className="block text-xs mb-1">{i+1}</span>{p.title}</li>)}</ol>
             <p className="mt-3 text-sm">Current stage: <strong>{vc.stage.name}</strong></p>
-            {perms.edit && <details className="mt-3"><summary className="cursor-pointer py-2 text-sm font-semibold">Change stage</summary><label className="mt-2 block text-sm">Visa workflow stage<select aria-label="Visa workflow stage" disabled={busy} value={stageId} onChange={e => { setStageId(e.target.value); void post(`/api/visa/cases/${vc.id}/stage`, { stageId: e.target.value }, "Stage updated"); }} className="mt-2"><option disabled value="">Choose stage</option>{stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><p className="mt-2 text-xs text-slate-600">Complete the required checks before changing the stage.</p></details>}
+            {perms.changeStage && <details className="mt-3"><summary className="cursor-pointer py-2 text-sm font-semibold">Change stage</summary><label className="mt-2 block text-sm">Visa workflow stage<select aria-label="Visa workflow stage" disabled={busy} value={stageId} onChange={e => { setStageId(e.target.value); void post(`/api/visa/cases/${vc.id}/stage`, { stageId: e.target.value }, "Stage updated"); }} className="mt-2"><option disabled value="">Choose stage</option>{stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><p className="mt-2 text-xs text-slate-600">Complete the required checks before changing the stage.</p></details>}
             {vc.history.length > 0 && <details className="mt-3 border-t border-slate-100 pt-3">
               <summary className="cursor-pointer text-xs text-slate-500">Stage history · {vc.history.length} {vc.history.length === 1 ? "change" : "changes"}</summary>
               <ol className="mt-3 space-y-0">

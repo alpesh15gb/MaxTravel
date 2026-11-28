@@ -6,7 +6,7 @@ import WorkPassport from "@/components/WorkPassport";
 import CollectionRequest from "@/components/CollectionRequest";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { requirePage, canTouchRecord } from "@/lib/guard";
+import { requirePage, canReadRecord, canTouchRecord } from "@/lib/guard";
 import { can } from "@/lib/rbac";
 import VisaCaseView from "./VisaCaseView";
 
@@ -36,16 +36,18 @@ export default async function VisaCasePage({ params }: { params: Promise<{ id: s
       payments: true,
     },
   });
-  if (!vc || !canTouchRecord(user, vc)) notFound();
+  if (!vc || !canReadRecord(user, vc)) notFound();
+  const inScope = canTouchRecord(user, vc);
+  const scoped = (p: Parameters<typeof can>[1]) => inScope && can(user.permissions, p);
   // Fees and receipts are financial position: hidden without payment:view, like the list-page
   // balance and Customer 360. Masking happens here so the client never receives them.
-  const showMoney = can(user.permissions, "payment:view");
+  const showMoney = scoped("payment:view");
   const checklistItems = new Map(vc.checklistLinks.flatMap(link => link.checklist.items.map(item => [item.id, item] as const)));
 
   const stages = await prisma.visaStage.findMany({ where: { active: true }, orderBy: { seq: "asc" } });
   const suppliers = await prisma.supplier.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
 
-  const onFile = can(user.permissions, "document:view") ? (await prisma.document.findMany({ where: { customerId: vc.customerId, storagePath: { not: null } }, select: { id: true, docNo: true, docType: true, travellerId: true, verificationStatus: true, status: true, expiryDate: true, storagePath: true } })).map(f => ({ ...f, expiryDate: f.expiryDate?.toISOString() ?? null, hasFile: !!f.storagePath })) : [];
+  const onFile = scoped("document:view") ? (await prisma.document.findMany({ where: { customerId: vc.customerId, storagePath: { not: null } }, select: { id: true, docNo: true, docType: true, travellerId: true, verificationStatus: true, status: true, expiryDate: true, storagePath: true } })).map(f => ({ ...f, expiryDate: f.expiryDate?.toISOString() ?? null, hasFile: !!f.storagePath })) : [];
   return (
     <>
     <VisaCaseView
@@ -68,13 +70,13 @@ export default async function VisaCasePage({ params }: { params: Promise<{ id: s
         internalNotes: vc.internalNotes,
         travellers: vc.travellers.map((ct) => ({
           id: ct.traveller.id, fullName: ct.traveller.fullName, relation: ct.traveller.relation,
-          passportNumber: can(user.permissions, "sensitive:view")
+          passportNumber: scoped("sensitive:view")
             ? ct.traveller.passportNumber
             : ct.traveller.passportNumber ? "••••••" + (ct.traveller.passportNumber ?? "").slice(-4) : null,
           passportExpiry: ct.traveller.passportExpiry?.toISOString() ?? null,
           applicantType: ct.applicantType,
         })),
-        documents: (can(user.permissions, "document:view") ? vc.documents : []).map((d) => ({
+        documents: (scoped("document:view") ? vc.documents : []).map((d) => ({
           id: d.id, docNo: d.docNo, docType: d.docType, status: d.status,
           traveller: d.traveller?.fullName ?? null, travellerId: d.travellerId,
           uploadedAt: d.uploadedAt?.toISOString() ?? null, uploadSource: d.uploadSource,
@@ -84,15 +86,15 @@ export default async function VisaCasePage({ params }: { params: Promise<{ id: s
           hasFile: !!d.storagePath, version: d.version,
           needsExpiry: checklistItems.get(d.checklistItemId ?? "")?.needsExpiry ?? false, fileTypes: checklistItems.get(d.checklistItemId ?? "")?.fileTypes ?? "pdf,jpg,png", maxSizeMb: checklistItems.get(d.checklistItemId ?? "")?.maxSizeMb ?? 15,
           onFile: d.storagePath ? null : (() => { const f = findOnFile({ id: d.id, docType: d.docType, travellerId: d.travellerId }, onFile, istDayKey(new Date())); return f ? { id: f.id, docNo: f.docNo, verified: f.verificationStatus === "VERIFIED" } : null; })(),
-          warnings: can(user.permissions, "sensitive:view") && d.warnings ? JSON.parse(d.warnings) : [],
-          extracted: can(user.permissions, "sensitive:view") && d.extracted ? JSON.parse(d.extracted) : null,
+          warnings: scoped("sensitive:view") && d.warnings ? JSON.parse(d.warnings) : [],
+          extracted: scoped("sensitive:view") && d.extracted ? JSON.parse(d.extracted) : null,
           extractionConfirmed: !!d.extractedConfirmedAt,
         })),
         history: vc.history.map((h) => ({
           id: h.id, stageId: h.stageId, stage: h.stage.name, note: h.note, by: h.by?.name ?? "System",
           at: h.at.toISOString(),
         })),
-        tasks: vc.tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, owner: t.owner.name, dueAt: t.dueAt?.toISOString() ?? null })),
+        tasks: (inScope ? vc.tasks : []).map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, owner: t.owner.name, dueAt: t.dueAt?.toISOString() ?? null })),
         checklist: vc.checklistLinks[0] ? {
           country: vc.checklistLinks[0].checklist.country,
           visaType: vc.checklistLinks[0].checklist.visaType,
@@ -103,19 +105,20 @@ export default async function VisaCasePage({ params }: { params: Promise<{ id: s
       }}
       stages={stages.map((s) => ({ id: s.id, key: s.key, name: s.name, seq: s.seq }))}
       suppliers={suppliers}
-      perms={{customerMaster:can(user.permissions,"customer:view")&&canTouchRecord(user,vc.customer),
-        audit: can(user.permissions, "audit:view"),
+      perms={{customerMaster:can(user.permissions,"customer:view")&&canReadRecord(user,vc.customer),
+        audit: scoped("audit:view"),
         edit: can(user.permissions, "visa:edit"),
-        verify: can(user.permissions, "document:verify"),
-        reuseDocs: can(user.permissions, "document:upload"),
-        record: can(user.permissions, "payment:record"),
+        changeStage: scoped("visa:edit"),
+        verify: scoped("document:verify"),
+        reuseDocs: scoped("document:upload"),
+        record: scoped("payment:record"),
         money: showMoney,
-        internalFinance:canViewInternalFinance(user),
+        internalFinance:showMoney&&canViewInternalFinance(user),
       }}
     />
-    {can(user.permissions,"traveller:edit")&&can(user.permissions,"sensitive:view")&&<div className="workspace-page flex flex-wrap gap-3" aria-label="Applicant passport checks">{vc.travellers.map(t=><WorkPassport key={t.travellerId} type="VISA" id={vc.id} travellerId={t.travellerId} name={t.traveller.fullName}/>)}</div>}
-    {can(user.permissions,"email:send")&&<div className="workspace-page"><CustomerEmail customerId={vc.customerId} visaCaseId={vc.id}/></div>}
-    {can(user.permissions,"payment:request")&&<div className="workspace-page"><CollectionRequest type="VISA" id={vc.id}/></div>}
+    {scoped("traveller:edit")&&scoped("sensitive:view")&&<div className="workspace-page flex flex-wrap gap-3" aria-label="Applicant passport checks">{vc.travellers.map(t=><WorkPassport key={t.travellerId} type="VISA" id={vc.id} travellerId={t.travellerId} name={t.traveller.fullName}/>)}</div>}
+    {scoped("email:send")&&<div className="workspace-page"><CustomerEmail customerId={vc.customerId} visaCaseId={vc.id}/></div>}
+    {scoped("payment:request")&&<div className="workspace-page"><CollectionRequest type="VISA" id={vc.id}/></div>}
     </>
   );
 }
